@@ -1,0 +1,55 @@
+:root {
+  /* Surfaces */
+  --bg-page: #f3f6fa;
+  --bg-card: #ffffff;
+  --bg-subtle: #edf2f7;
+  --bg-hover: #e5ecf4;
+  --bg-input: #ffffff;
+
+  /* Borders */
+  --border-subtle: #dce3ee;
+  --border-strong: #bcc8da;
+
+  /* Ink */
+  --ink-primary: #141c2b;
+  --ink-secondary: #435269;
+  --ink-muted: #68778f;
+
+  /* Engineering Navy Accent */
+  --accent-primary: #1b4d7e;
+  --accent-hover: #13395f;
+  --accent-soft: #e9f1f9;
+  --accent-border: #b8cde3;
+
+  /* Traffic Signal Semantic Colors */
+  --sig-green: #137a4b;
+  --sig-green-bg: #e7f6ee;
+  --sig-green-border: #a7dfc1;
+
+  --sig-amber: #b25e09;
+  --sig-amber-bg: #fef4e6;
+  --sig-amber-border: #f3cf9c;
+
+  --sig-red: #c52828;
+  --sig-red-bg: #fdeaea;
+  --sig-red-border: #f3b2b2;
+
+  --sig-ped: #0b7285;
+  --sig-ped-bg: #e6f4f7;
+  --sig-ped-border: #a8d9e3;
+
+  /* Typography */
+  --font-sans: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii & Shadows */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.14);
+
+  /* Layout */
+  --topbar-height: 62px;
+}
