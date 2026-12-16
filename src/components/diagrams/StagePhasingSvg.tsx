@@ -96,12 +96,41 @@ export function StagePhasingSvg({ scenario, result: _result, lang }: StagePhasin
   for (const arm of scenario.arms) {
     const armMvs = resolvedMvs.filter((m) => m.armId === arm.id);
     const clusterKeys = new Set(
-      armMvs.map((m) => `${m.stageIds.join('+')}::${m.lsSec}::${m.ecoSec}`),
+      armMvs.map(
+        (m) =>
+          `${m.sgCode ?? ''}::${m.signalType}::${m.stageIds.join('+')}::${m.filterStageIds.join('+')}::${m.lsSec}::${m.ecoSec}`,
+      ),
     );
     if (clusterKeys.size > 1) {
       splitArmSet.add(arm.id);
     }
   }
+
+  const formatMocArmLabel = (
+    armId: string,
+    armShortCode: string,
+    activeMvs: typeof resolvedMvs,
+    stageId: string,
+  ): string => {
+    const hasStd = activeMvs.some((m) => m.signalType === 'standard');
+    const filtered = hasStd
+      ? activeMvs.filter(
+          (m) => !(m.signalType === 'filter-early' && !m.filterStageIds.includes(stageId)),
+        )
+      : activeMvs;
+    const pool = filtered.length > 0 ? filtered : activeMvs;
+    const isSplit = splitArmSet.has(armId);
+    const tokens: string[] = [];
+    for (const m of pool) {
+      const tok = m.sgCode
+        ? m.sgCode
+        : isSplit
+          ? m.movementId
+          : armShortCode || m.movementId;
+      if (!tokens.includes(tok)) tokens.push(tok);
+    }
+    return tokens.join(',');
+  };
 
   // When scenario uses a Custom Junction Layout, project custom arm/arrow core geometry into MOC cells
   const isCustomLayout = scenario.diagramLayout?.mode === 'custom';
@@ -233,9 +262,7 @@ export function StagePhasingSvg({ scenario, result: _result, lang }: StagePhasin
                 for (const m of mvs) {
                   if (!turns.includes(m.turn)) turns.push(m.turn);
                 }
-                const labelText = splitArmSet.has(arm.id)
-                  ? mvs.map((m) => m.movementId).join(',')
-                  : arm.shortCode || mvs[0].movementId;
+                const labelText = formatMocArmLabel(arm.id, arm.shortCode, mvs, st.id);
                 rawArmGroups.push({ armId: arm.id, direction: arm.direction, turns, labelText });
               } else {
                 const lanes = scenario.laneGroups.filter(
@@ -424,9 +451,20 @@ export function StagePhasingSvg({ scenario, result: _result, lang }: StagePhasin
                           const sb = customGeom.customStopBars.find(
                             (b) => b.armId === armLayout.armId,
                           );
-                          const labelText = splitArmSet.has(armLayout.armId)
-                            ? activeMvs.map((m) => m.movementId).join(',')
-                            : armLayout.arm.shortCode || activeMvs[0].movementId;
+                          const armResMvs = resolvedMvs.filter(
+                            (rm) => rm.armId === armLayout.armId && rm.stageIds.includes(st.id),
+                          );
+                          const labelText =
+                            armResMvs.length > 0
+                              ? formatMocArmLabel(
+                                  armLayout.armId,
+                                  armLayout.arm.shortCode,
+                                  armResMvs,
+                                  st.id,
+                                )
+                              : splitArmSet.has(armLayout.armId)
+                                ? activeMvs.map((m) => m.movementId).join(',')
+                                : armLayout.arm.shortCode || activeMvs[0].movementId;
                           const labelAnchor = sb
                             ? mapPt({
                                 x: sb.tailCenter.x - sb.travelVec.x * 13,

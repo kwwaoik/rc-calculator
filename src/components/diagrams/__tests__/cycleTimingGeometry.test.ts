@@ -746,4 +746,118 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
     expect(sg16Row!.isCritical).toBe(true);
     expect(sg16Row!.criticalIsFloorLocked).toBe(true);
   });
+
+  it('builds J1361 DS-2 rows 1..9 with sub-pixel Filter Arrow (SG 4 -> SG 3 R/A) and Indicative Arrow (SG 5 -> SG 2 Amber) alignment', () => {
+    const j1361 = createTemplateProject('j1361');
+    const am = j1361.scenarios[0];
+    const amRes = calculateScenario(am, j1361.meta);
+    const model = buildCycleTimingModel(am, amRes);
+
+    expect(model.rows.map((r) => r.sgCode)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
+
+    const sg2 = model.rows.find((r) => r.sgCode === '2')!;
+    const sg3 = model.rows.find((r) => r.sgCode === '3')!;
+    const sg4 = model.rows.find((r) => r.sgCode === '4')!;
+    const sg5 = model.rows.find((r) => r.sgCode === '5')!;
+
+    // SG 4 (filter-early B->C): no R/A, no Amber, no trailing D, aligns flush with end of SG 3 R/A
+    expect(sg4.signalType).toBe('filter-early');
+    expect(sg4.raBox).toBeUndefined();
+    expect(sg4.amberBox).toBeUndefined();
+    expect(sg4.endDelayBox).toBeUndefined();
+    expect(sg4.greenBox).toBeDefined();
+    expect(sg3.raBox).toBeDefined();
+    expect(Math.abs(sg4.greenBox!.x2 - sg3.raBox!.x2)).toBeLessThan(0.05);
+
+    // SG 5 (indicative-eco B): D1 start delay, no R/A, no Amber, aligns flush with start of SG 2 Amber
+    expect(sg5.signalType).toBe('indicative-eco');
+    expect(sg5.startDelayBox?.label).toBe('D1');
+    expect(sg5.raBox).toBeUndefined();
+    expect(sg5.amberBox).toBeUndefined();
+    expect(sg5.endDelayBox).toBeUndefined();
+    expect(sg5.greenBox).toBeDefined();
+    expect(sg2.amberBox).toBeDefined();
+    expect(Math.abs(sg5.greenBox!.x2 - sg2.amberBox!.x1)).toBeLessThan(0.05);
+  });
+
+  it('splits cyclic wrap-around Filter Arrow (last stage -> Stage A) across right continuation + left 2s R/A cap', () => {
+    const tProj = createTemplateProject('t-junction');
+    let base: ScenarioData = {
+      ...tProj.scenarios[0],
+      stages: tProj.scenarios[0].stages.filter((s) => s.type === 'vehicle'),
+    };
+    base = updateMovementPhasingInScenario(base, base.arms[0].id, 0, {
+      stageIds: ['B', 'A'],
+      signalType: 'filter-early',
+      filterStageIds: ['B'],
+      lsSec: 0,
+      ecoSec: 0,
+    });
+    const hostArmId = base.arms[0].id;
+    const hostMvIdx = base.arms[0].movements.length > 1 ? 1 : 0;
+    if (hostMvIdx === 1) {
+      base = updateMovementPhasingInScenario(base, hostArmId, 1, {
+        stageIds: ['A'],
+        signalType: 'standard',
+        lsSec: 0,
+        ecoSec: 0,
+      });
+    }
+
+    const res = calculateScenario(base, tProj.meta);
+    const model = buildCycleTimingModel(base, res);
+
+    const fltRow = model.rows.find((r) => r.signalType === 'filter-early');
+    expect(fltRow).toBeDefined();
+    expect(fltRow!.vehicleRuns).toHaveLength(2);
+
+    const leftCap = fltRow!.vehicleRuns!.find((tr) => tr.continuesLeft)!;
+    const rightTail = fltRow!.vehicleRuns!.find((tr) => tr.continuesRight)!;
+    expect(leftCap).toBeDefined();
+    expect(rightTail).toBeDefined();
+    expect(leftCap.raBox).toBeUndefined();
+    expect(leftCap.amberBox).toBeUndefined();
+    expect(rightTail.amberBox).toBeUndefined();
+
+    const stdStageARow = model.rows.find(
+      (r) => r.signalType === 'standard' && r.stageIds.includes('A') && r.raBox,
+    );
+    expect(stdStageARow).toBeDefined();
+    expect(Math.abs(leftCap.greenBox!.x2 - stdStageARow!.raBox!.x2)).toBeLessThan(0.05);
+  });
+
+  it('keeps conservative base I=5s by default for arrows and deducts 2s R/A when filterArrowDeductRedAmber is enabled', () => {
+    const j1361 = createTemplateProject('j1361');
+    const amCons = j1361.scenarios[0];
+    const pmCons = j1361.scenarios[1];
+
+    const amConsRes = calculateScenario(amCons, j1361.meta);
+    const pmConsRes = calculateScenario(pmCons, j1361.meta);
+
+    // Conservative default (false): SG 4 I=5s, SG 5 I=7s
+    expect(amCons.advancedOptions.filterArrowDeductRedAmber).toBe(false);
+    expect(amConsRes.laneResults.find((l) => l.laneId === 'lg-1361-4')!.intergreenSec).toBe(5);
+    expect(amConsRes.laneResults.find((l) => l.laneId === 'lg-1361-5')!.intergreenSec).toBe(7);
+
+    // Deduct 2s R/A enabled (true): SG 4 I=3s, SG 5 I=5s, lostTimeSec -2s, rcCyclePct improves
+    const amDed: ScenarioData = {
+      ...amCons,
+      advancedOptions: { ...amCons.advancedOptions, filterArrowDeductRedAmber: true },
+    };
+    const pmDed: ScenarioData = {
+      ...pmCons,
+      advancedOptions: { ...pmCons.advancedOptions, filterArrowDeductRedAmber: true },
+    };
+    const amDedRes = calculateScenario(amDed, j1361.meta);
+    const pmDedRes = calculateScenario(pmDed, j1361.meta);
+
+    expect(amDedRes.laneResults.find((l) => l.laneId === 'lg-1361-4')!.intergreenSec).toBe(3);
+    expect(amDedRes.laneResults.find((l) => l.laneId === 'lg-1361-5')!.intergreenSec).toBe(5);
+    expect(amDedRes.lostTimeSec).toBe(amConsRes.lostTimeSec - 2);
+    expect(amDedRes.rcCyclePct).toBeGreaterThan(amConsRes.rcCyclePct);
+
+    // PM critical path shifts Stage B+C (SG 4 Filter Arrow) 5s -> 3s as well
+    expect(pmDedRes.lostTimeSec).toBe(pmConsRes.lostTimeSec - 2);
+    expect(pmDedRes.rcCyclePct).toBeGreaterThan(pmConsRes.rcCyclePct);
+  });
 });

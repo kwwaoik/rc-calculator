@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBlankScenario } from '../../data/presets';
 import type { RcProject } from '../../types/rc';
 import {
+  loadLanguageFromStorage,
   loadProjectsFromStorage,
   migrateAndNormalizeScenario,
   parseImportedProjectJson,
+  saveLanguageToStorage,
 } from '../projectStorage';
 
 describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
@@ -44,8 +46,9 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
       updatedAt: '2024-01-01T00:00:00.000Z',
     };
     const customSc = createBlankScenario('Custom Peak');
-    // Omit enableDetailedPedPhases intentionally to test normalization
+    // Omit enableDetailedPedPhases and filterArrowDeductRedAmber intentionally to test normalization
     delete (customSc.advancedOptions as { enableDetailedPedPhases?: boolean }).enableDetailedPedPhases;
+    delete (customSc.advancedOptions as { filterArrowDeductRedAmber?: boolean }).filterArrowDeductRedAmber;
     const legacyCustom: RcProject = {
       id: 'proj-user-custom-1',
       meta: {
@@ -76,6 +79,7 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
     const migratedCustom = loaded.projects.find((p) => p.id === 'proj-user-custom-1')!;
     expect(migratedCustom.meta.jcnName).toBe('User Custom Junction');
     expect(migratedCustom.scenarios[0].advancedOptions.enableDetailedPedPhases).toBe(false);
+    expect(migratedCustom.scenarios[0].advancedOptions.filterArrowDeductRedAmber).toBe(false);
     expect(migratedCustom.scenarios[0].advancedOptions.autoBalanceFlows).toBe(true);
     expect(migratedCustom.scenarios[0].advancedOptions.autoBalanceInteger).toBe(true);
 
@@ -86,16 +90,18 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
     );
   });
 
-  it('preserves enforceMinStageGreens, minVehicleActualGreenSec, autoBalanceFlows, and autoBalanceInteger across normalization and JSON import', () => {
+  it('preserves enforceMinStageGreens, minVehicleActualGreenSec, filterArrowDeductRedAmber, autoBalanceFlows, and autoBalanceInteger across normalization and JSON import', () => {
     const sc = createBlankScenario('Gmin & AutoBalance Check');
     sc.advancedOptions.enforceMinStageGreens = false;
     sc.advancedOptions.minVehicleActualGreenSec = 7;
+    sc.advancedOptions.filterArrowDeductRedAmber = true;
     sc.advancedOptions.autoBalanceFlows = false;
     sc.advancedOptions.autoBalanceInteger = false;
 
     const normalized = migrateAndNormalizeScenario(sc);
     expect(normalized.advancedOptions.enforceMinStageGreens).toBe(false);
     expect(normalized.advancedOptions.minVehicleActualGreenSec).toBe(7);
+    expect(normalized.advancedOptions.filterArrowDeductRedAmber).toBe(true);
     expect(normalized.advancedOptions.autoBalanceFlows).toBe(false);
     expect(normalized.advancedOptions.autoBalanceInteger).toBe(false);
 
@@ -115,7 +121,33 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
     const imported = parseImportedProjectJson(JSON.stringify(proj));
     expect(imported.scenarios[0].advancedOptions.enforceMinStageGreens).toBe(false);
     expect(imported.scenarios[0].advancedOptions.minVehicleActualGreenSec).toBe(7);
+    expect(imported.scenarios[0].advancedOptions.filterArrowDeductRedAmber).toBe(true);
     expect(imported.scenarios[0].advancedOptions.autoBalanceFlows).toBe(false);
     expect(imported.scenarios[0].advancedOptions.autoBalanceInteger).toBe(false);
+  });
+
+  it('defaults UI language to English (en) when unset and persists user language selection', () => {
+    const store = new Map<string, string>();
+    const mockStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (k: string) => store.get(k) ?? null,
+      key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+    vi.stubGlobal('localStorage', mockStorage);
+
+    expect(loadLanguageFromStorage()).toBe('en');
+    saveLanguageToStorage('zh');
+    expect(loadLanguageFromStorage()).toBe('zh');
+    saveLanguageToStorage('en');
+    expect(loadLanguageFromStorage()).toBe('en');
   });
 });

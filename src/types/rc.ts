@@ -1,19 +1,24 @@
 export type Language = 'zh' | 'en';
 
-export type JunctionTemplate = 't-junction' | 'crossroad' | 'custom' | 'j3101';
+export type JunctionTemplate = 't-junction' | 'crossroad' | 'custom' | 'j3101' | 'j1361';
 
 export type CompassDir = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
 
 export type TurningType = 'L' | 'S' | 'R';
 
+export type MovementSignalType = 'standard' | 'filter-early' | 'indicative-eco';
+
 export type NearsideType = 'none' | 'N' | 'NN';
 
 export interface MovementDemand {
   id: string;
+  sgCode?: string;
   turn: TurningType;
   flowPcu: number;
   label?: string;
   stageIds?: string[];
+  signalType?: MovementSignalType;
+  filterStageIds?: string[];
   lsSec?: number;
   ecoSec?: number;
 }
@@ -88,6 +93,7 @@ export interface TpdmAdvancedOptions {
   enableDetailedPedPhases?: boolean;
   enforceMinStageGreens?: boolean;
   minVehicleActualGreenSec?: number;
+  filterArrowDeductRedAmber?: boolean;
   enableCustomCmax: boolean;
   cMaxSec: number;
   enableCustomPcuFactor: boolean;

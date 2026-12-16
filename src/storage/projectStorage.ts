@@ -1,12 +1,31 @@
 import { createCswrSampleProject } from '../data/presets';
-import type { RcProject, ScenarioData } from '../types/rc';
+import type { Language, RcProject, ScenarioData } from '../types/rc';
 
 const STORAGE_KEY = 'hk-rc-calculator:projects:v5';
 const ACTIVE_PROJECT_KEY = 'hk-rc-calculator:activeProjectId:v5';
+const LANG_STORAGE_KEY = 'hk-rc-calculator:lang:v1';
 const LEGACY_KEYS = [
   { projects: 'hk-rc-calculator:projects:v4', active: 'hk-rc-calculator:activeProjectId:v4' },
   { projects: 'hk-rc-calculator:projects:v3', active: 'hk-rc-calculator:activeProjectId:v3' },
 ];
+
+export function loadLanguageFromStorage(): Language {
+  try {
+    const raw = localStorage.getItem(LANG_STORAGE_KEY);
+    if (raw === 'zh') return 'zh';
+  } catch {
+    // Fallback to English when storage is unavailable
+  }
+  return 'en';
+}
+
+export function saveLanguageToStorage(lang: Language): void {
+  try {
+    localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
 
 export function migrateAndNormalizeScenario(sc: ScenarioData): ScenarioData {
   return {
@@ -21,6 +40,7 @@ export function migrateAndNormalizeScenario(sc: ScenarioData): ScenarioData {
       enableDetailedPedPhases: Boolean(sc.advancedOptions?.enableDetailedPedPhases ?? false),
       enforceMinStageGreens: sc.advancedOptions?.enforceMinStageGreens ?? true,
       minVehicleActualGreenSec: sc.advancedOptions?.minVehicleActualGreenSec ?? 5,
+      filterArrowDeductRedAmber: Boolean(sc.advancedOptions?.filterArrowDeductRedAmber ?? false),
       enableCustomCmax: Boolean(sc.advancedOptions?.enableCustomCmax),
       cMaxSec: sc.advancedOptions?.cMaxSec || 120,
       enableCustomPcuFactor: Boolean(sc.advancedOptions?.enableCustomPcuFactor),

@@ -18,6 +18,7 @@ import { DICT } from '../../i18n/translations';
 import type {
   LaneGroup,
   Language,
+  MovementSignalType,
   NearsideType,
   ProjectMeta,
   ScenarioData,
@@ -234,6 +235,7 @@ export function ExpertTableView({
                     <th>{lang === 'zh' ? '路臂' : 'Arm'}</th>
                     <th>ID</th>
                     <th>Stages</th>
+                    <th>{lang === 'zh' ? '燈號' : 'Head'}</th>
                     <th className="num">Flow</th>
                     <th className="num">LS</th>
                     <th className="num">ECO</th>
@@ -280,6 +282,29 @@ export function ExpertTableView({
                                 );
                               })}
                             </div>
+                          </td>
+                          <td>
+                            <select
+                              className="select input-sm"
+                              style={{ width: 82, padding: '2px 18px 2px 5px', fontSize: 11.5 }}
+                              aria-label={`Expert ${mv.id} signal type`}
+                              value={resolvedMv.signalType}
+                              onChange={(e) => {
+                                const nextType = e.target.value as MovementSignalType;
+                                onUpdateScenario((prev) =>
+                                  applyLiveAutoBalance(
+                                    updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
+                                      signalType: nextType,
+                                    }),
+                                    [arm.id],
+                                  ),
+                                );
+                              }}
+                            >
+                              <option value="standard">Std</option>
+                              <option value="filter-early">Filter</option>
+                              <option value="indicative-eco">Indic</option>
+                            </select>
                           </td>
                           <td className="num">
                             <input

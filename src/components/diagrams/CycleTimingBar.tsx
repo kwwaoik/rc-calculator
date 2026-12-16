@@ -1480,7 +1480,21 @@ export function CycleTimingBar({
     if (!hoveredRow) return null;
     const totalI = hoveredRow.isAllCycle
       ? 0
-      : 5 + hoveredRow.startDelaySec + hoveredRow.trailingDelaySec;
+      : hoveredRow.rcIntergreenSec ??
+        hoveredRow.redAmberSec +
+          hoveredRow.amberSec +
+          hoveredRow.startDelaySec +
+          hoveredRow.trailingDelaySec;
+    const arrowBadgeLabel =
+      hoveredRow.signalType === 'filter-early'
+        ? lang === 'zh'
+          ? '早開濾行箭咀'
+          : 'Filter Arrow'
+        : hoveredRow.signalType === 'indicative-eco'
+          ? lang === 'zh'
+            ? '早截指示箭咀'
+            : 'Indicative Arrow'
+          : null;
     const stageDisplay = hoveredRow.isAllCycle
       ? lang === 'zh'
         ? '全週期連續綠燈 (ALL)'
@@ -1520,6 +1534,11 @@ export function CycleTimingBar({
             {hoveredRow.sgCode}: {hoveredRow.phaseName}
           </strong>
           <span className="diagram-hover-turn">{stageDisplay}</span>
+          {arrowBadgeLabel && (
+            <span className="badge badge-info" style={{ padding: '1px 6px', fontSize: 10.5 }}>
+              {arrowBadgeLabel}
+            </span>
+          )}
           <span className="badge badge-muted tabular-nums" style={{ padding: '1px 6px', fontSize: 10.5 }}>
             t = {timeWindowStr}
           </span>
@@ -1556,6 +1575,30 @@ export function CycleTimingBar({
                     G=<strong>{hoveredRow.actualGreenSec}s</strong> (g={hoveredRow.effectiveGreenSec}s)
                   </span>
                   <span>{lang === 'zh' ? '全週期無轉燈 (I=0s)' : 'Continuous Green (I=0s)'}</span>
+                </>
+              ) : hoveredRow.signalType === 'filter-early' ||
+                hoveredRow.signalType === 'indicative-eco' ? (
+                <>
+                  <span>LS={hoveredRow.startDelaySec}s</span>
+                  <span>R/A=0s ({lang === 'zh' ? '無紅黃燈' : 'None'})</span>
+                  <span>
+                    {lang === 'zh' ? '箭咀綠燈' : 'Arrow Green'}=
+                    <strong>{hoveredRow.actualGreenSec}s</strong>
+                  </span>
+                  <span>
+                    Amber=0s (
+                    {hoveredRow.signalType === 'filter-early'
+                      ? lang === 'zh'
+                        ? '銜接全綠'
+                        : 'Terminated by Full Green'
+                      : lang === 'zh'
+                        ? '隨主燈早截'
+                        : 'Cut off at host Amber'}
+                    )
+                  </span>
+                  <span>
+                    RC I=<strong>{totalI}s</strong>
+                  </span>
                 </>
               ) : (
                 <>

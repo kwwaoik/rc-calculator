@@ -2,6 +2,7 @@ import type {
   ApproachArm,
   LaneGroup,
   MovementDemand,
+  MovementSignalType,
   PedestrianCrossing,
   ScenarioData,
   SignalStage,
@@ -25,13 +26,19 @@ export interface ResolvedMovementPhasing {
   armShortCode: string;
   armName: string;
   movementId: string;
+  sgCode?: string;
   mvIdx: number;
   turn: TurningType;
   flowPcu: number;
   label?: string;
   stageIds: string[];
+  signalType: MovementSignalType;
+  filterStageIds: string[];
+  fullGreenStageIds: string[];
   lsSec: number;
   ecoSec: number;
+  redAmberSec: number;
+  baseIntergreenSec: number;
   intergreenSec: number;
   hasExplicitTiming: boolean;
 }
@@ -292,15 +299,48 @@ export function resolveMovementPhasing(
     stageIds = [vehicleStages[0].id];
   }
 
-  const hasExplicitTiming = mv.lsSec !== undefined || mv.ecoSec !== undefined;
+  const signalType: MovementSignalType = mv.signalType ?? 'standard';
+  let filterStageIds: string[] = [];
+  let fullGreenStageIds: string[] = [];
+
+  if (signalType === 'filter-early') {
+    const runs = groupConsecutiveStageRuns(stageIds, scenario.stages);
+    const allowedSet = new Set(stageIds);
+    const requested = (mv.filterStageIds ?? []).filter((id) => allowedSet.has(id));
+    if (requested.length > 0) {
+      filterStageIds = sortStageIds(requested, scenario.stages);
+    } else if (runs.length === 1 && runs[0].stageIds.length >= 2) {
+      filterStageIds = [runs[0].stageIds[0]];
+    } else if (stageIds.length >= 2) {
+      filterStageIds = [stageIds[0]];
+    } else {
+      filterStageIds = [...stageIds];
+    }
+    const filterSet = new Set(filterStageIds);
+    fullGreenStageIds = stageIds.filter((id) => !filterSet.has(id));
+  } else if (signalType === 'indicative-eco') {
+    filterStageIds = [...stageIds];
+    fullGreenStageIds = [];
+  } else {
+    filterStageIds = [];
+    fullGreenStageIds = [...stageIds];
+  }
+
+  const isArrow = signalType !== 'standard';
+  const deductRa = Boolean(scenario.advancedOptions?.filterArrowDeductRedAmber);
+  const baseIntergreenSec =
+    isArrow && deductRa ? HK_AMBER_SEC : HK_BASE_INTERGREEN_SEC;
+  const redAmberSec = isArrow && deductRa ? 0 : HK_RED_AMBER_SEC;
+  const hasExplicitTiming =
+    mv.lsSec !== undefined || mv.ecoSec !== undefined || isArrow;
   let lsSec = 0;
   let ecoSec = 0;
-  let intergreenSec = HK_BASE_INTERGREEN_SEC;
+  let intergreenSec = baseIntergreenSec;
 
   if (hasExplicitTiming) {
     lsSec = Math.max(0, mv.lsSec ?? 0);
     ecoSec = Math.max(0, mv.ecoSec ?? 0);
-    intergreenSec = HK_BASE_INTERGREEN_SEC + lsSec + ecoSec;
+    intergreenSec = baseIntergreenSec + lsSec + ecoSec;
   } else {
     const primaryStage = scenario.stages.find((s) => s.id === stageIds[0]);
     if (primaryStage) {
@@ -316,13 +356,19 @@ export function resolveMovementPhasing(
     armShortCode: arm.shortCode,
     armName: arm.name,
     movementId: mv.id,
+    sgCode: mv.sgCode?.trim() || undefined,
     mvIdx,
     turn: mv.turn,
     flowPcu: mv.flowPcu,
     label: mv.label,
     stageIds,
+    signalType,
+    filterStageIds,
+    fullGreenStageIds,
     lsSec,
     ecoSec,
+    redAmberSec,
+    baseIntergreenSec,
     intergreenSec,
     hasExplicitTiming,
   };
@@ -429,19 +475,28 @@ export function getLaneTimingSpec(lane: LaneGroup, scenario: ScenarioData): Lane
   const arm = scenario.arms.find((a) => a.id === lane.armId);
 
   if (arm) {
-    const matchedMvs = arm.movements.filter(
-      (mv) =>
-        lane.allowedTurns.includes(mv.turn) &&
-        (mv.lsSec !== undefined || mv.ecoSec !== undefined),
+    const matched = arm.movements.flatMap((mv, idx) =>
+      lane.allowedTurns.includes(mv.turn)
+        ? [{ mv, res: resolveMovementPhasing(arm, mv, idx, scenario) }]
+        : [],
     );
-    if (matchedMvs.length > 0) {
-      const lsSec = Math.max(...matchedMvs.map((m) => Math.max(0, m.lsSec ?? 0)));
-      const ecoSec = Math.max(...matchedMvs.map((m) => Math.max(0, m.ecoSec ?? 0)));
+    const hasExplicit = matched.some(
+      ({ mv }) =>
+        mv.lsSec !== undefined ||
+        mv.ecoSec !== undefined ||
+        (mv.signalType !== undefined && mv.signalType !== 'standard'),
+    );
+    if (matched.length > 0 && hasExplicit) {
+      const lsSec = Math.max(...matched.map(({ res }) => res.lsSec));
+      const ecoSec = Math.max(...matched.map(({ res }) => res.ecoSec));
+      const deductRa = Boolean(scenario.advancedOptions?.filterArrowDeductRedAmber);
+      const allArrow = matched.every(({ res }) => res.signalType !== 'standard');
+      const baseI = deductRa && allArrow ? HK_AMBER_SEC : HK_BASE_INTERGREEN_SEC;
       return {
         stageIds,
         lsSec,
         ecoSec,
-        intergreenSec: HK_BASE_INTERGREEN_SEC + lsSec + ecoSec,
+        intergreenSec: baseI + lsSec + ecoSec,
         hasExplicitMovementTiming: true,
       };
     }
@@ -484,9 +539,11 @@ export function getStageDisplayIntergreen(
   const resolvedMvs = resolveAllMovementsPhasing(scenario).filter(
     (m) => m.hasExplicitTiming && m.stageIds.length === 1 && m.stageIds[0] === stage.id,
   );
-  if (resolvedMvs.length > 0) {
-    const minI = Math.min(...resolvedMvs.map((m) => m.intergreenSec));
-    const rep = resolvedMvs.find((m) => m.intergreenSec === minI) ?? resolvedMvs[0];
+  const stdMvs = resolvedMvs.filter((m) => m.signalType === 'standard');
+  const pool = stdMvs.length > 0 ? stdMvs : resolvedMvs;
+  if (pool.length > 0) {
+    const minI = Math.min(...pool.map((m) => m.intergreenSec));
+    const rep = pool.find((m) => m.intergreenSec === minI) ?? pool[0];
     return {
       lsSec: rep.lsSec,
       ecoSec: rep.ecoSec,
@@ -506,7 +563,12 @@ export function updateMovementPhasingInScenario(
   scenario: ScenarioData,
   armId: string,
   mvIdx: number,
-  patch: Partial<Pick<MovementDemand, 'stageIds' | 'lsSec' | 'ecoSec'>>,
+  patch: Partial<
+    Pick<
+      MovementDemand,
+      'stageIds' | 'lsSec' | 'ecoSec' | 'sgCode' | 'signalType' | 'filterStageIds'
+    >
+  >,
 ): ScenarioData {
   const targetArm = scenario.arms.find((a) => a.id === armId);
   const targetMv = targetArm?.movements[mvIdx];
@@ -521,6 +583,31 @@ export function updateMovementPhasingInScenario(
     nextStageIds.length > 0 ? nextStageIds : prevResolved.stageIds;
   const nextLs = Math.max(0, patch.lsSec ?? prevResolved.lsSec);
   const nextEco = Math.max(0, patch.ecoSec ?? prevResolved.ecoSec);
+  const nextSignalType: MovementSignalType =
+    patch.signalType ?? targetMv.signalType ?? 'standard';
+  const nextSgCode = patch.sgCode !== undefined ? patch.sgCode : targetMv.sgCode;
+
+  let nextFilterStageIds: string[] | undefined = undefined;
+  if (nextSignalType === 'filter-early' && safeStageIds.length > 0) {
+    const allowedSet = new Set(safeStageIds);
+    const candidate =
+      patch.filterStageIds !== undefined
+        ? patch.filterStageIds
+        : (targetMv.filterStageIds ?? []);
+    const cleaned = sortStageIds(
+      candidate.filter((id) => allowedSet.has(id)),
+      scenario.stages,
+    );
+    if (cleaned.length > 0) {
+      nextFilterStageIds = cleaned;
+    } else {
+      const runs = groupConsecutiveStageRuns(safeStageIds, scenario.stages);
+      nextFilterStageIds =
+        runs.length === 1 && runs[0].stageIds.length >= 2
+          ? [runs[0].stageIds[0]]
+          : [safeStageIds[0]];
+    }
+  }
 
   const nextArms = scenario.arms.map((arm) => {
     if (arm.id !== armId) return arm;
@@ -530,7 +617,10 @@ export function updateMovementPhasingInScenario(
         idx === mvIdx
           ? {
               ...mv,
+              sgCode: nextSgCode,
               stageIds: safeStageIds,
+              signalType: nextSignalType,
+              filterStageIds: nextFilterStageIds,
               lsSec: nextLs,
               ecoSec: nextEco,
             }

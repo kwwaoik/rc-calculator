@@ -32,8 +32,10 @@ import { calculateScenario } from './engine/rcCalculator';
 import { DICT } from './i18n/translations';
 import {
   downloadProjectJson,
+  loadLanguageFromStorage,
   loadProjectsFromStorage,
   parseImportedProjectJson,
+  saveLanguageToStorage,
   saveProjectsToStorage,
 } from './storage/projectStorage';
 import type {
@@ -73,7 +75,7 @@ export function App() {
   const initial = useMemo(() => loadProjectsFromStorage(), []);
   const [projects, setProjects] = useState<RcProject[]>(initial.projects);
   const [activeProjectId, setActiveProjectId] = useState<string>(initial.activeProjectId);
-  const [lang, setLang] = useState<Language>('zh');
+  const [lang, setLang] = useState<Language>(() => loadLanguageFromStorage());
   const [viewMode, setViewMode] = useState<AppViewMode>('wizard');
   const [wizardStep, setWizardStep] = useState<number>(0);
   const [selectedArmId, setSelectedArmId] = useState<string | undefined>(undefined);
@@ -107,6 +109,11 @@ export function App() {
   useEffect(() => {
     setStorageWarning(!saveProjectsToStorage(projects, activeProjectId));
   }, [projects, activeProjectId]);
+
+  useEffect(() => {
+    saveLanguageToStorage(lang);
+    document.documentElement.lang = lang === 'zh' ? 'zh-HK' : 'en';
+  }, [lang]);
 
   const t = DICT[lang];
 

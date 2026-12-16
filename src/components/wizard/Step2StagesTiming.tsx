@@ -13,6 +13,7 @@ import {
 import { DICT } from '../../i18n/translations';
 import type {
   Language,
+  MovementSignalType,
   PedestrianCrossing,
   ScenarioData,
   ScenarioResult,
@@ -418,12 +419,19 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                               arms: prev.arms.map((arm) => ({
                                 ...arm,
                                 movements: arm.movements.map((mv) =>
-                                  mv.stageIds
+                                  mv.stageIds || mv.filterStageIds
                                     ? {
                                         ...mv,
-                                        stageIds: mv.stageIds.map((sid) =>
-                                          sid === oldId ? newId : sid,
-                                        ),
+                                        stageIds: mv.stageIds
+                                          ? mv.stageIds.map((sid) =>
+                                              sid === oldId ? newId : sid,
+                                            )
+                                          : mv.stageIds,
+                                        filterStageIds: mv.filterStageIds
+                                          ? mv.filterStageIds.map((sid) =>
+                                              sid === oldId ? newId : sid,
+                                            )
+                                          : mv.filterStageIds,
                                       }
                                     : mv,
                                 ),
@@ -822,6 +830,8 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                   resolvedList.every(
                     (r) =>
                       r.stageIds.join('+') === firstResolved.stageIds.join('+') &&
+                      r.signalType === firstResolved.signalType &&
+                      r.filterStageIds.join('+') === firstResolved.filterStageIds.join('+') &&
                       r.lsSec === firstResolved.lsSec &&
                       r.ecoSec === firstResolved.ecoSec,
                   );
@@ -906,6 +916,8 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                 if (idx === 0) return;
                                 next = updateMovementPhasingInScenario(next, arm.id, idx, {
                                   stageIds: firstResolved.stageIds,
+                                  signalType: firstResolved.signalType,
+                                  filterStageIds: firstResolved.filterStageIds,
                                   lsSec: firstResolved.lsSec,
                                   ecoSec: firstResolved.ecoSec,
                                 });
@@ -932,12 +944,13 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                           <thead>
                             <tr>
                               <th style={{ width: 96 }}>{lang === 'zh' ? '流向 / 轉向' : 'Movement'}</th>
-                              <th className="num" style={{ width: 92 }}>{lang === 'zh' ? '流量 (pcu/h)' : 'Flow'}</th>
+                              <th className="num" style={{ width: 78 }}>{lang === 'zh' ? '流量 (pcu/h)' : 'Flow'}</th>
                               <th>{lang === 'zh' ? '運行燈期 Active Stages（可多選）' : 'Active Stages (multi-select)'}</th>
-                              <th className="num" style={{ width: 88 }}>LS (s)</th>
-                              <th className="num" style={{ width: 88 }}>ECO (s)</th>
-                              <th className="num" style={{ width: 112 }}>
-                                {lang === 'zh' ? '總綠燈間隔 I' : 'Total I (5+LS+ECO)'}
+                              <th style={{ width: 175 }}>{lang === 'zh' ? '燈號類型' : 'Signal Head'}</th>
+                              <th className="num" style={{ width: 76 }}>LS (s)</th>
+                              <th className="num" style={{ width: 76 }}>ECO (s)</th>
+                              <th className="num" style={{ width: 122 }}>
+                                {lang === 'zh' ? '總綠燈間隔 I' : 'Total I (RC)'}
                               </th>
                             </tr>
                           </thead>
@@ -1013,6 +1026,95 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                         </span>
                                       )}
                                     </div>
+                                    {resolved.signalType === 'filter-early' && (
+                                      <div
+                                        style={{
+                                          marginTop: 5,
+                                          display: 'flex',
+                                          flexWrap: 'wrap',
+                                          alignItems: 'center',
+                                          gap: 5,
+                                          fontSize: 11,
+                                          color: 'var(--ink-secondary)',
+                                        }}
+                                      >
+                                        {resolved.stageIds.length >= 2 ? (
+                                          <>
+                                            <span style={{ fontWeight: 600 }}>
+                                              {lang === 'zh' ? '箭咀早開期:' : 'Filter stage(s):'}
+                                            </span>
+                                            {resolved.stageIds.map((fid) => {
+                                              const isFilter = resolved.filterStageIds.includes(fid);
+                                              return (
+                                                <button
+                                                  key={`flt-${fid}`}
+                                                  type="button"
+                                                  aria-pressed={isFilter}
+                                                  aria-label={`Movement ${mv.id} Filter Stage ${fid}`}
+                                                  className={`turn-chip ${isFilter ? 'active' : ''}`}
+                                                  style={{ padding: '1px 7px', fontSize: 11 }}
+                                                  onClick={() => {
+                                                    const nextFilter = isFilter
+                                                      ? resolved.filterStageIds.filter((x) => x !== fid)
+                                                      : [...resolved.filterStageIds, fid];
+                                                    if (nextFilter.length === 0) return;
+                                                    onUpdateScenario((prev) =>
+                                                      updateMovementPhasingInScenario(
+                                                        prev,
+                                                        arm.id,
+                                                        mvIdx,
+                                                        { filterStageIds: nextFilter },
+                                                      ),
+                                                    );
+                                                  }}
+                                                >
+                                                  {fid}
+                                                </button>
+                                              );
+                                            })}
+                                          </>
+                                        ) : (
+                                          <span style={{ color: 'var(--ink-muted)' }}>
+                                            {lang === 'zh'
+                                              ? '提示：請同時勾選早開期與主綠燈期（如 B+C）以準確計算 R.C.'
+                                              : 'Tip: select both filter & Full Green stages (e.g. B+C) for accurate R.C.'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <select
+                                      className="select input-sm"
+                                      style={{ padding: '4px 22px 4px 6px', fontSize: 11.5 }}
+                                      aria-label={`Movement ${mv.id} signal type`}
+                                      value={resolved.signalType}
+                                      onChange={(e) => {
+                                        const nextType = e.target.value as MovementSignalType;
+                                        onUpdateScenario((prev) =>
+                                          applyLiveAutoBalance(
+                                            updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
+                                              signalType: nextType,
+                                            }),
+                                            [arm.id],
+                                          ),
+                                        );
+                                      }}
+                                    >
+                                      <option value="standard">
+                                        {lang === 'zh' ? '標準三色燈 Standard' : 'Standard (Full)'}
+                                      </option>
+                                      <option value="filter-early">
+                                        {lang === 'zh'
+                                          ? '早開濾行箭咀 (Filter → 全綠)'
+                                          : 'Filter Arrow (Early → Full)'}
+                                      </option>
+                                      <option value="indicative-eco">
+                                        {lang === 'zh'
+                                          ? '早截指示箭咀 (Indicative ECO)'
+                                          : 'Indicative Arrow (Early Cut-Off)'}
+                                      </option>
+                                    </select>
                                   </td>
                                   <td>
                                     <input
@@ -1055,8 +1157,16 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                   <td className="num tabular-nums">
                                     <strong>{resolved.intergreenSec}s</strong>{' '}
                                     <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                                      (5+{resolved.lsSec}+{resolved.ecoSec})
+                                      ({resolved.baseIntergreenSec}+{resolved.lsSec}+{resolved.ecoSec})
                                     </span>
+                                    {resolved.baseIntergreenSec === 3 && (
+                                      <span
+                                        className="badge badge-info"
+                                        style={{ marginLeft: 4, fontSize: 9.5, padding: '0 4px' }}
+                                      >
+                                        {lang === 'zh' ? '扣R/A' : 'No R/A'}
+                                      </span>
+                                    )}
                                   </td>
                                 </tr>
                               );
@@ -1757,6 +1867,41 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                 <span className="switch-slider" />
               </label>
             </div>
+          </div>
+
+          {/* 2B-Opt2: Filter & Indicative Arrow Red/Amber Deduction in R.C. Calculation */}
+          <div className="toggle-row">
+            <div>
+              <div style={{ fontWeight: 600 }}>
+                {lang === 'zh'
+                  ? '孭仔燈／指示箭咀於 R.C. 計算扣減 2s 紅黃燈 (Red/Amber)'
+                  : 'Deduct 2s Red/Amber for Filter / Indicative Arrows (R.C. calc)'}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                {lang === 'zh'
+                  ? '預設關閉（保守）：保留 5s 基準間隔（I = 5 + LS + ECO）以計及無紅黃燈下司機反應時間；開啟後純箭咀車道按 I = 3 + LS + ECO 計算。'
+                  : 'Default OFF (Conservative): keeps 5s base intergreen (I = 5 + LS + ECO) to allow for driver reaction without Red/Amber. Turn ON to deduct 2s R/A (I = 3 + LS + ECO) for arrow-only lanes.'}
+              </div>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                aria-label="Deduct 2s Red/Amber for filter and indicative arrows"
+                checked={Boolean(opts.filterArrowDeductRedAmber)}
+                onChange={(e) =>
+                  onUpdateScenario((prev) =>
+                    applyLiveAutoBalance({
+                      ...prev,
+                      advancedOptions: {
+                        ...prev.advancedOptions,
+                        filterArrowDeductRedAmber: e.target.checked,
+                      },
+                    }),
+                  )
+                }
+              />
+              <span className="switch-slider" />
+            </label>
           </div>
 
           {/* 3. Custom C_max */}

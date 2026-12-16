@@ -152,6 +152,11 @@ export function HeaderBar({
                   ? '複雜示範：J3101 南昌街 / 歌和老街 (4期 16燈組)'
                   : 'Complex Sample: J3101 Nam Cheong St / Cornwall St (4-Stage, 16 SGs)'}
               </option>
+              <option value="j1361">
+                {lang === 'zh'
+                  ? '孭仔燈示範：J1361 柯士甸道 / 覺士道 (4期 9燈組)'
+                  : "Filter Arrow Sample: J1361 Austin Rd / Cox's Rd (4-Stage, 9 SGs)"}
+              </option>
             </select>
 
             <button

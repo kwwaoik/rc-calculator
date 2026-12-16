@@ -8,7 +8,7 @@ import {
   resolvePedCrossingPhasing,
   resolveStageTimingParts,
 } from '../../engine/stageTiming';
-import type { ScenarioData, ScenarioResult } from '../../types/rc';
+import type { MovementSignalType, ScenarioData, ScenarioResult } from '../../types/rc';
 
 export const DS2_W = 720;
 export const DS2_MARGIN_X = 12;
@@ -116,6 +116,10 @@ export interface Ds2SignalRow {
   stageIds: string[];
   movementIds?: string[];
   kind: 'vehicle' | 'pedestrian';
+  signalType?: MovementSignalType;
+  filterStageIds?: string[];
+  filterHandoffLabel?: string;
+  rcIntergreenSec?: number;
   isAllCycle?: boolean;
   wrapsAround?: boolean;
   runStageLabel?: string;
@@ -331,9 +335,13 @@ export function buildCycleTimingModel(
     if (armMvs.length === 0) return;
 
     interface MvCluster {
+      sgCode?: string;
+      signalType: MovementSignalType;
       stageIds: string[];
+      filterStageIds: string[];
       lsSec: number;
       ecoSec: number;
+      rcIntergreenSec: number;
       movementIds: string[];
       laneLabels: Set<string>;
       laneIds: Set<string>;
@@ -362,13 +370,17 @@ export function buildCycleTimingModel(
         }
       }
 
-      const key = `${mv.stageIds.join('+')}::${effLs}::${effEco}`;
+      const key = `${mv.sgCode ?? ''}::${mv.signalType}::${mv.stageIds.join('+')}::${mv.filterStageIds.join('+')}::${effLs}::${effEco}`;
       let cl = clustersMap.get(key);
       if (!cl) {
         cl = {
+          sgCode: mv.sgCode,
+          signalType: mv.signalType,
           stageIds: mv.stageIds,
+          filterStageIds: mv.filterStageIds,
           lsSec: effLs,
           ecoSec: effEco,
+          rcIntergreenSec: mv.intergreenSec,
           movementIds: [],
           laneLabels: new Set<string>(),
           laneIds: new Set<string>(),
@@ -393,11 +405,13 @@ export function buildCycleTimingModel(
       for (const sid of cl.stageIds) coveredVehicleStageIds.add(sid);
 
       const mvJoined = cl.movementIds.join(',');
-      const sgCode = isSplitArm
-        ? mvJoined.length <= 7
-          ? mvJoined
-          : `${arm.shortCode}.${clIdx + 1}`
-        : arm.shortCode || cl.movementIds[0] || String(armIdx + 1);
+      const sgCode = cl.sgCode
+        ? cl.sgCode
+        : isSplitArm
+          ? mvJoined.length <= 7
+            ? mvJoined
+            : `${arm.shortCode}.${clIdx + 1}`
+          : arm.shortCode || cl.movementIds[0] || String(armIdx + 1);
       const phaseName = isSplitArm
         ? `${arm.name} (${cl.movementIds.join(', ')})`
         : arm.name;
@@ -405,6 +419,489 @@ export function buildCycleTimingModel(
 
       const plotRight = DS2_PLOT_X + DS2_PLOT_W;
       let trackSeq = 0;
+
+      if (cl.signalType === 'filter-early') {
+        const arrowStageIds =
+          cl.filterStageIds.length > 0 ? cl.filterStageIds : cl.stageIds;
+        const arrowRuns = groupConsecutiveStageRuns(arrowStageIds, scenario.stages);
+        if (arrowRuns.length === 0) return;
+
+        const vehicleRuns: Ds2VehicleRunTrack[] = arrowRuns.flatMap((run) => {
+          if (run.isAllCycle) {
+            return [
+              {
+                runIdx: trackSeq++,
+                stageIds: cl.stageIds,
+                startSec: 0,
+                endSec: totalSec,
+                xStart: DS2_PLOT_X,
+                xEnd: plotRight,
+                actualGreenSec: totalSec,
+                continuesLeft: true,
+                continuesRight: true,
+                greenBox: {
+                  x1: DS2_PLOT_X,
+                  x2: plotRight,
+                  sec: totalSec,
+                  label: `${fmtSec(totalSec)}s`,
+                  outsideTick: false,
+                },
+              },
+            ];
+          }
+
+          const nextIdx = stageWindows.length > 0 ? (run.endIdx + 1) % stageWindows.length : 0;
+          const nextStageWin = stageWindows[nextIdx];
+          const nextStageId = nextStageWin?.stageId;
+          let nextHostLsSec = 0;
+          if (nextStageId) {
+            const stdStartingNext = armMvs.find(
+              (m) =>
+                m.signalType === 'standard' &&
+                groupConsecutiveStageRuns(m.stageIds, scenario.stages).some(
+                  (r) => r.startIdx === nextIdx,
+                ),
+            );
+            const stdContainingNext =
+              stdStartingNext ??
+              armMvs.find(
+                (m) => m.signalType === 'standard' && m.stageIds.includes(nextStageId),
+              );
+            nextHostLsSec = stdContainingNext?.lsSec ?? 0;
+          }
+          const overrunSec =
+            stageWindows.length > 1 && nextStageWin
+              ? Math.min(nextStageWin.durationSec, nextHostLsSec + HK_RED_AMBER_SEC)
+              : 0;
+
+          if (run.wrapsAround) {
+            const swHeadEnd = stageWindows[run.endIdx];
+            const swTailStart = stageWindows[run.startIdx];
+            const headEndSec = Math.min(totalSec, swHeadEnd.endSec + overrunSec);
+            const headXStart = DS2_PLOT_X;
+            const headXEnd = timeToX(headEndSec, totalSec);
+            const headGreenSec = Math.round(headEndSec * 10) / 10;
+
+            const leftTrack: Ds2VehicleRunTrack = {
+              runIdx: trackSeq++,
+              stageIds: cl.stageIds,
+              startSec: 0,
+              endSec: headEndSec,
+              xStart: headXStart,
+              xEnd: headXEnd,
+              actualGreenSec: headGreenSec,
+              continuesLeft: true,
+              greenBox: {
+                x1: headXStart,
+                x2: headXEnd,
+                sec: headGreenSec,
+                label: `${fmtSec(headGreenSec)}s`,
+                outsideTick: false,
+              },
+            };
+
+            const tailXStart = swTailStart.xStart;
+            const tailXEnd = plotRight;
+            const tailWidthPx = Math.max(0, tailXEnd - tailXStart);
+            const tailDurSec = Math.max(0, totalSec - swTailStart.startSec);
+            const tailGreenSec = Math.max(0, Math.round((tailDurSec - cl.lsSec) * 10) / 10);
+            const tailBoxes = allocateCompartmentBoxes(tailXStart, tailWidthPx, [
+              { key: 'startD', sec: cl.lsSec },
+              { key: 'green', sec: tailGreenSec },
+            ]);
+            const tStartDR = tailBoxes.get('startD');
+            const tGrR = tailBoxes.get('green');
+            const tailStartLabel = `D${fmtSec(cl.lsSec)}`;
+
+            const rightTrack: Ds2VehicleRunTrack = {
+              runIdx: trackSeq++,
+              stageIds: cl.stageIds,
+              startSec: swTailStart.startSec,
+              endSec: totalSec,
+              xStart: tailXStart,
+              xEnd: tailXEnd,
+              actualGreenSec: tailGreenSec,
+              continuesRight: true,
+              startDelayBox: tStartDR
+                ? {
+                    ...tStartDR,
+                    sec: cl.lsSec,
+                    label: tailStartLabel,
+                    outsideTick: needsOutsideDelayTick(tStartDR.x2 - tStartDR.x1, tailStartLabel),
+                  }
+                : undefined,
+              greenBox: tGrR
+                ? {
+                    ...tGrR,
+                    sec: tailGreenSec,
+                    label: `${fmtSec(tailGreenSec)}s`,
+                    outsideTick: false,
+                  }
+                : undefined,
+            };
+
+            return [leftTrack, rightTrack];
+          }
+
+          const swStart = stageWindows[run.startIdx];
+          const swEnd = stageWindows[run.endIdx];
+          const rawEndSec = swEnd.endSec + overrunSec;
+
+          if (rawEndSec > totalSec + 1e-6) {
+            const wrapOverrunSec = Math.min(totalSec, rawEndSec - totalSec);
+            const wrapGreenSec = Math.round(wrapOverrunSec * 10) / 10;
+            const leftXEnd = timeToX(wrapOverrunSec, totalSec);
+
+            const leftTrack: Ds2VehicleRunTrack = {
+              runIdx: trackSeq++,
+              stageIds: cl.stageIds,
+              startSec: 0,
+              endSec: wrapOverrunSec,
+              xStart: DS2_PLOT_X,
+              xEnd: leftXEnd,
+              actualGreenSec: wrapGreenSec,
+              continuesLeft: true,
+              greenBox: {
+                x1: DS2_PLOT_X,
+                x2: leftXEnd,
+                sec: wrapGreenSec,
+                label: `${fmtSec(wrapGreenSec)}s`,
+                outsideTick: false,
+              },
+            };
+
+            const tailXStart = swStart.xStart;
+            const tailWidthPx = Math.max(0, plotRight - tailXStart);
+            const tailDurSec = Math.max(0, totalSec - swStart.startSec);
+            const tailGreenSec = Math.max(0, Math.round((tailDurSec - cl.lsSec) * 10) / 10);
+            const tailBoxes = allocateCompartmentBoxes(tailXStart, tailWidthPx, [
+              { key: 'startD', sec: cl.lsSec },
+              { key: 'green', sec: tailGreenSec },
+            ]);
+            const tStartDR = tailBoxes.get('startD');
+            const tGrR = tailBoxes.get('green');
+            const tailStartLabel = `D${fmtSec(cl.lsSec)}`;
+
+            const rightTrack: Ds2VehicleRunTrack = {
+              runIdx: trackSeq++,
+              stageIds: cl.stageIds,
+              startSec: swStart.startSec,
+              endSec: totalSec,
+              xStart: tailXStart,
+              xEnd: plotRight,
+              actualGreenSec: tailGreenSec,
+              continuesRight: true,
+              startDelayBox: tStartDR
+                ? {
+                    ...tStartDR,
+                    sec: cl.lsSec,
+                    label: tailStartLabel,
+                    outsideTick: needsOutsideDelayTick(tStartDR.x2 - tStartDR.x1, tailStartLabel),
+                  }
+                : undefined,
+              greenBox: tGrR
+                ? {
+                    ...tGrR,
+                    sec: tailGreenSec,
+                    label: `${fmtSec(tailGreenSec)}s`,
+                    outsideTick: false,
+                  }
+                : undefined,
+            };
+
+            return [leftTrack, rightTrack];
+          }
+
+          const endSec = Math.min(totalSec, rawEndSec);
+          const runXStart = swStart.xStart;
+          const runXEnd = timeToX(endSec, totalSec);
+          const runWidthPx = Math.max(0, runXEnd - runXStart);
+          const spanSec = Math.max(0, endSec - swStart.startSec);
+          const greenSec = Math.max(0, Math.round((spanSec - cl.lsSec) * 10) / 10);
+          const boxes = allocateCompartmentBoxes(runXStart, runWidthPx, [
+            { key: 'startD', sec: cl.lsSec },
+            { key: 'green', sec: greenSec },
+          ]);
+          const startDR = boxes.get('startD');
+          const grR = boxes.get('green');
+          const startLabel = `D${fmtSec(cl.lsSec)}`;
+
+          return [
+            {
+              runIdx: trackSeq++,
+              stageIds: cl.stageIds,
+              startSec: swStart.startSec,
+              endSec,
+              xStart: runXStart,
+              xEnd: runXEnd,
+              actualGreenSec: greenSec,
+              startDelayBox: startDR
+                ? {
+                    ...startDR,
+                    sec: cl.lsSec,
+                    label: startLabel,
+                    outsideTick: needsOutsideDelayTick(startDR.x2 - startDR.x1, startLabel),
+                  }
+                : undefined,
+              greenBox: grR
+                ? {
+                    ...grR,
+                    sec: greenSec,
+                    label: `${fmtSec(greenSec)}s`,
+                    outsideTick: false,
+                  }
+                : undefined,
+            },
+          ];
+        });
+
+        const totalArrowGreen =
+          Math.round(vehicleRuns.reduce((acc, tr) => acc + tr.actualGreenSec, 0) * 10) / 10;
+        const handoffStages = cl.stageIds.filter((sid) => !arrowStageIds.includes(sid));
+        const filterHandoffLabel =
+          handoffStages.length > 0
+            ? `Filter ${arrowStageIds.join('+')}→${handoffStages.join('+')}`
+            : `Filter ${arrowStageIds.join('+')}`;
+
+        const primaryRun = vehicleRuns[0];
+        const startBoxTrack = vehicleRuns.find((tr) => tr.startDelayBox) ?? primaryRun;
+
+        pending.push({
+          firstStageIdx: Math.min(...arrowRuns[0].stageIndices),
+          kindOrder: 0,
+          armOrder: armIdx * 100 + clIdx,
+          row: {
+            id: `veh-${arm.id}-${cl.stageIds.join('+')}-${clIdx}-${cl.movementIds.join('-')}`,
+            sgCode,
+            phaseName,
+            laneTags,
+            laneIds: Array.from(cl.laneIds),
+            stageId: cl.stageIds[0] ?? '',
+            stageIds: cl.stageIds,
+            movementIds: cl.movementIds,
+            kind: 'vehicle',
+            signalType: 'filter-early',
+            filterStageIds: arrowStageIds,
+            filterHandoffLabel,
+            rcIntergreenSec: cl.rcIntergreenSec,
+            isAllCycle: false,
+            wrapsAround: arrowRuns[0].wrapsAround,
+            runStageLabel: arrowRuns[0].wrapsAround ? cl.stageIds.join('→') : cl.stageIds.join('+'),
+            stageStartSec: primaryRun.startSec,
+            stageEndSec: vehicleRuns[vehicleRuns.length - 1].endSec,
+            actualGreenSec: totalArrowGreen,
+            effectiveGreenSec: totalArrowGreen,
+            startDelaySec: cl.lsSec,
+            redAmberSec: 0,
+            amberSec: 0,
+            trailingDelaySec: 0,
+            offsetSec: cl.legacyOffsetSec,
+            sgSec: 0,
+            fgSec: 0,
+            vehicleRuns,
+            startDelayBox: startBoxTrack?.startDelayBox,
+            greenBox: primaryRun?.greenBox,
+          },
+        });
+        return;
+      }
+
+      if (cl.signalType === 'indicative-eco') {
+        const vehicleRuns: Ds2VehicleRunTrack[] = runs.flatMap((run) => {
+          if (run.isAllCycle) {
+            return [
+              {
+                runIdx: trackSeq++,
+                stageIds: run.stageIds,
+                startSec: 0,
+                endSec: totalSec,
+                xStart: DS2_PLOT_X,
+                xEnd: plotRight,
+                actualGreenSec: totalSec,
+                continuesLeft: true,
+                continuesRight: true,
+                greenBox: {
+                  x1: DS2_PLOT_X,
+                  x2: plotRight,
+                  sec: totalSec,
+                  label: `${fmtSec(totalSec)}s`,
+                  outsideTick: false,
+                },
+              },
+            ];
+          }
+
+          const matchingStdEcos = armMvs
+            .filter((m) => m.signalType === 'standard')
+            .filter((m) =>
+              groupConsecutiveStageRuns(m.stageIds, scenario.stages).some(
+                (r) => r.endIdx === run.endIdx,
+              ),
+            )
+            .map((m) => m.ecoSec);
+          const hostEcoSec = Math.max(
+            cl.ecoSec,
+            ...(matchingStdEcos.length > 0 ? matchingStdEcos : [0]),
+          );
+          const cutEarlySec = HK_AMBER_SEC + hostEcoSec;
+
+          if (run.wrapsAround) {
+            const swHeadEnd = stageWindows[run.endIdx];
+            const swTailStart = stageWindows[run.startIdx];
+            const headEndSec = Math.max(0, swHeadEnd.endSec - cutEarlySec);
+            const headXEnd = timeToX(headEndSec, totalSec);
+            const headGreenSec = Math.round(headEndSec * 10) / 10;
+
+            const tracks: Ds2VehicleRunTrack[] = [];
+            if (headEndSec > 0.05) {
+              tracks.push({
+                runIdx: trackSeq++,
+                stageIds: run.stageIds,
+                startSec: 0,
+                endSec: headEndSec,
+                xStart: DS2_PLOT_X,
+                xEnd: headXEnd,
+                actualGreenSec: headGreenSec,
+                continuesLeft: true,
+                greenBox: {
+                  x1: DS2_PLOT_X,
+                  x2: headXEnd,
+                  sec: headGreenSec,
+                  label: `${fmtSec(headGreenSec)}s`,
+                  outsideTick: false,
+                },
+              });
+            }
+
+            const tailXStart = swTailStart.xStart;
+            const tailWidthPx = Math.max(0, plotRight - tailXStart);
+            const tailDurSec = Math.max(0, totalSec - swTailStart.startSec);
+            const tailGreenSec = Math.max(0, Math.round((tailDurSec - cl.lsSec) * 10) / 10);
+            const tailBoxes = allocateCompartmentBoxes(tailXStart, tailWidthPx, [
+              { key: 'startD', sec: cl.lsSec },
+              { key: 'green', sec: tailGreenSec },
+            ]);
+            const tStartDR = tailBoxes.get('startD');
+            const tGrR = tailBoxes.get('green');
+            const tailStartLabel = `D${fmtSec(cl.lsSec)}`;
+
+            tracks.push({
+              runIdx: trackSeq++,
+              stageIds: run.stageIds,
+              startSec: swTailStart.startSec,
+              endSec: totalSec,
+              xStart: tailXStart,
+              xEnd: plotRight,
+              actualGreenSec: tailGreenSec,
+              continuesRight: true,
+              startDelayBox: tStartDR
+                ? {
+                    ...tStartDR,
+                    sec: cl.lsSec,
+                    label: tailStartLabel,
+                    outsideTick: needsOutsideDelayTick(tStartDR.x2 - tStartDR.x1, tailStartLabel),
+                  }
+                : undefined,
+              greenBox: tGrR
+                ? {
+                    ...tGrR,
+                    sec: tailGreenSec,
+                    label: `${fmtSec(tailGreenSec)}s`,
+                    outsideTick: false,
+                  }
+                : undefined,
+            });
+            return tracks;
+          }
+
+          const swStart = stageWindows[run.startIdx];
+          const swEnd = stageWindows[run.endIdx];
+          const endSec = Math.max(swStart.startSec + cl.lsSec, swEnd.endSec - cutEarlySec);
+          const runXStart = swStart.xStart;
+          const runXEnd = timeToX(endSec, totalSec);
+          const runWidthPx = Math.max(0, runXEnd - runXStart);
+          const greenSec = Math.max(0, Math.round((endSec - swStart.startSec - cl.lsSec) * 10) / 10);
+          const boxes = allocateCompartmentBoxes(runXStart, runWidthPx, [
+            { key: 'startD', sec: cl.lsSec },
+            { key: 'green', sec: greenSec },
+          ]);
+          const startDR = boxes.get('startD');
+          const grR = boxes.get('green');
+          const startLabel = `D${fmtSec(cl.lsSec)}`;
+
+          return [
+            {
+              runIdx: trackSeq++,
+              stageIds: run.stageIds,
+              startSec: swStart.startSec,
+              endSec,
+              xStart: runXStart,
+              xEnd: runXEnd,
+              actualGreenSec: greenSec,
+              startDelayBox: startDR
+                ? {
+                    ...startDR,
+                    sec: cl.lsSec,
+                    label: startLabel,
+                    outsideTick: needsOutsideDelayTick(startDR.x2 - startDR.x1, startLabel),
+                  }
+                : undefined,
+              greenBox: grR
+                ? {
+                    ...grR,
+                    sec: greenSec,
+                    label: `${fmtSec(greenSec)}s`,
+                    outsideTick: false,
+                  }
+                : undefined,
+            },
+          ];
+        });
+
+        const totalIndicGreen =
+          Math.round(vehicleRuns.reduce((acc, tr) => acc + tr.actualGreenSec, 0) * 10) / 10;
+        const primaryRun = vehicleRuns[0];
+        const startBoxTrack = vehicleRuns.find((tr) => tr.startDelayBox) ?? primaryRun;
+
+        pending.push({
+          firstStageIdx: Math.min(...runs[0].stageIndices),
+          kindOrder: 0,
+          armOrder: armIdx * 100 + clIdx,
+          row: {
+            id: `veh-${arm.id}-${cl.stageIds.join('+')}-${clIdx}-${cl.movementIds.join('-')}`,
+            sgCode,
+            phaseName,
+            laneTags,
+            laneIds: Array.from(cl.laneIds),
+            stageId: cl.stageIds[0] ?? '',
+            stageIds: cl.stageIds,
+            movementIds: cl.movementIds,
+            kind: 'vehicle',
+            signalType: 'indicative-eco',
+            filterHandoffLabel: `Indicative ${cl.stageIds.join('+')}`,
+            rcIntergreenSec: cl.rcIntergreenSec,
+            isAllCycle: runs.length === 1 && runs[0].isAllCycle,
+            wrapsAround: runs.length === 1 && runs[0].wrapsAround,
+            runStageLabel: runs[0].wrapsAround ? cl.stageIds.join('→') : cl.stageIds.join('+'),
+            stageStartSec: primaryRun.startSec,
+            stageEndSec: vehicleRuns[vehicleRuns.length - 1].endSec,
+            actualGreenSec: totalIndicGreen,
+            effectiveGreenSec: totalIndicGreen,
+            startDelaySec: cl.lsSec,
+            redAmberSec: 0,
+            amberSec: 0,
+            trailingDelaySec: 0,
+            offsetSec: cl.legacyOffsetSec,
+            sgSec: 0,
+            fgSec: 0,
+            vehicleRuns,
+            startDelayBox: startBoxTrack?.startDelayBox,
+            greenBox: primaryRun?.greenBox,
+          },
+        });
+        return;
+      }
+
       const vehicleRuns: Ds2VehicleRunTrack[] = runs.flatMap((run) => {
         if (run.isAllCycle) {
           return [
@@ -680,6 +1177,8 @@ export function buildCycleTimingModel(
           stageIds: cl.stageIds,
           movementIds: cl.movementIds,
           kind: 'vehicle',
+          signalType: 'standard',
+          rcIntergreenSec: cl.rcIntergreenSec,
           isAllCycle,
           wrapsAround,
           runStageLabel,
@@ -1359,9 +1858,11 @@ export function buildCycleTimingModel(
   const keyEntries = rows.map((r) => {
     const stageStr = r.isAllCycle
       ? '[ALL] '
-      : r.stageIds.length > 1
-        ? `[${r.runStageLabel || r.stageIds.join('+')}] `
-        : '';
+      : r.filterHandoffLabel
+        ? `[${r.filterHandoffLabel}] `
+        : r.stageIds.length > 1
+          ? `[${r.runStageLabel || r.stageIds.join('+')}] `
+          : '';
     return `${r.sgCode}: ${stageStr}${r.phaseName}${r.laneTags ? ` (${r.laneTags})` : ''}`;
   });
   const keyLines = wrapKeyEntries(keyEntries);
