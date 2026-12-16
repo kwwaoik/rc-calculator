@@ -1725,6 +1725,7 @@ export function buildCycleTimingModel(
       matchedIndices = rows
         .map((r, rIdx) =>
           r.kind === 'vehicle' &&
+          r.signalType !== 'indicative-eco' &&
           r.laneIds?.some((id) => edge.laneIds.includes(id)) &&
           (sameStageSet(r.stageIds, edge.stageIds) ||
             edge.stageIds.every((s) => r.stageIds.includes(s)))
@@ -1735,7 +1736,11 @@ export function buildCycleTimingModel(
       if (matchedIndices.length === 0) {
         matchedIndices = rows
           .map((r, rIdx) =>
-            r.kind === 'vehicle' && sameStageSet(r.stageIds, edge.stageIds) ? rIdx : -1,
+            r.kind === 'vehicle' &&
+            r.signalType !== 'indicative-eco' &&
+            sameStageSet(r.stageIds, edge.stageIds)
+              ? rIdx
+              : -1,
           )
           .filter((i) => i >= 0);
       }

@@ -747,11 +747,27 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
     expect(sg16Row!.criticalIsFloorLocked).toBe(true);
   });
 
-  it('builds J1361 DS-2 rows 1..9 with sub-pixel Filter Arrow (SG 4 -> SG 3 R/A) and Indicative Arrow (SG 5 -> SG 2 Amber) alignment', () => {
+  it('builds real-traffic J1361 DS-2 rows 1..9 with L=43s, zero false alerts, and sub-pixel arrow alignments', () => {
     const j1361 = createTemplateProject('j1361');
+    expect(j1361.meta.jcnName).toBe("Austin Road / Cox's Road / Pine Tree Hill Road");
+    expect(j1361.scenarios).toHaveLength(1);
+
     const am = j1361.scenarios[0];
+    expect(am.cycleTimeSec).toBe(130);
     const amRes = calculateScenario(am, j1361.meta);
     const model = buildCycleTimingModel(am, amRes);
+
+    // 6 real-traffic lanes, shared 2b (S+R) uses standard I=6s without LS=1 contamination
+    expect(amRes.laneResults).toHaveLength(6);
+    expect(amRes.laneResults.find((l) => l.laneId === 'lg-1361-2b')!.intergreenSec).toBe(6);
+    expect(amRes.lostTimeSec).toBe(43);
+    expect(amRes.rcCyclePct).toBeCloseTo(77.5, 1);
+    expect(amRes.alerts.some((a) => a.code === 'SHARED_LANE_STAGE_CONFLICT')).toBe(false);
+    expect(amRes.alerts.some((a) => a.code === 'ARM_Y_IMBALANCE')).toBe(false);
+
+    // Stage B early cut-off sub-stage receives G_min = 5s rather than stealing green from Stage A
+    expect(amRes.stageResults.find((s) => s.stageId === 'A')!.actualGreenSec).toBe(58);
+    expect(amRes.stageResults.find((s) => s.stageId === 'B')!.actualGreenSec).toBe(5);
 
     expect(model.rows.map((r) => r.sgCode)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
 
@@ -759,6 +775,7 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
     const sg3 = model.rows.find((r) => r.sgCode === '3')!;
     const sg4 = model.rows.find((r) => r.sgCode === '4')!;
     const sg5 = model.rows.find((r) => r.sgCode === '5')!;
+    const sg6 = model.rows.find((r) => r.sgCode === '6')!;
 
     // SG 4 (filter-early B->C): no R/A, no Amber, no trailing D, aligns flush with end of SG 3 R/A
     expect(sg4.signalType).toBe('filter-early');
@@ -769,7 +786,7 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
     expect(sg3.raBox).toBeDefined();
     expect(Math.abs(sg4.greenBox!.x2 - sg3.raBox!.x2)).toBeLessThan(0.05);
 
-    // SG 5 (indicative-eco B): D1 start delay, no R/A, no Amber, aligns flush with start of SG 2 Amber
+    // SG 5 (indicative-eco B): D1 start delay, no R/A, no Amber, aligns flush with start of SG 2 Amber, NEVER critical
     expect(sg5.signalType).toBe('indicative-eco');
     expect(sg5.startDelayBox?.label).toBe('D1');
     expect(sg5.raBox).toBeUndefined();
@@ -778,6 +795,88 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
     expect(sg5.greenBox).toBeDefined();
     expect(sg2.amberBox).toBeDefined();
     expect(Math.abs(sg5.greenBox!.x2 - sg2.amberBox!.x1)).toBeLessThan(0.05);
+    expect(sg5.isCritical).toBeFalsy();
+
+    expect(sg2.isCritical).toBe(true);
+    expect(sg3.isCritical).toBe(true);
+    expect(sg6.isCritical).toBe(true);
+  });
+
+  it('never counts dedicated indicative-eco pocket lanes as Critical y and locks Stage B at Early Cut-Off G_min=5s when Stage A dominates', () => {
+    const j1361 = createTemplateProject('j1361');
+    const base = j1361.scenarios[0];
+
+    // Convert 2b to S-only and add high-demand exclusive indicative-eco right-turn pocket lane lg-1361-5
+    const withPocket: ScenarioData = {
+      ...base,
+      arms: base.arms.map((arm) =>
+        arm.id === 'arm2'
+          ? {
+              ...arm,
+              movements: arm.movements.map((mv) =>
+                mv.id === '5' ? { ...mv, flowPcu: 650 } : mv,
+              ),
+            }
+          : arm,
+      ),
+      laneGroups: [
+        ...base.laneGroups.map((lg) =>
+          lg.id === 'lg-1361-2b'
+            ? { ...lg, allowedTurns: ['S'] as ('L' | 'S' | 'R')[], flowRight: 0, turningRadiusM: 0, opposing: false }
+            : lg,
+        ),
+        {
+          id: 'lg-1361-5',
+          armId: 'arm2',
+          label: '5',
+          stageId: 'B',
+          stageIds: ['B'],
+          laneWidthM: 3,
+          numLanes: 1,
+          turningRadiusM: 22,
+          opposing: false,
+          nearside: 'none',
+          uphillGradientPct: 0,
+          flareLengthM: 0,
+          shareEffectPcu: 0,
+          allowedTurns: ['R'],
+          flowLeft: 0,
+          flowStraight: 0,
+          flowRight: 650,
+          greenOffsetSec: 0,
+        },
+      ],
+    };
+
+    const pocketRes = calculateScenario(withPocket, j1361.meta);
+    const pocketLaneRes = pocketRes.laneResults.find((l) => l.laneId === 'lg-1361-5')!;
+    expect(pocketLaneRes.y).toBeGreaterThan(0.32);
+    expect(pocketLaneRes.isCriticalInStage).toBe(false);
+    expect(pocketRes.stageResults.find((s) => s.stageId === 'B')!.criticalY).toBe(0);
+    expect(pocketRes.criticalPath!.some((e) => e.laneIds.includes('lg-1361-5'))).toBe(false);
+
+    // Now boost Austin Rd EB (Stage A) heavily so Stage A dominates A+B: Stage B must stay floor-locked at G=5s
+    const heavyStageA: ScenarioData = {
+      ...withPocket,
+      arms: withPocket.arms.map((arm) =>
+        arm.id === 'arm1'
+          ? {
+              ...arm,
+              movements: arm.movements.map((mv) =>
+                mv.id === '1b' ? { ...mv, flowPcu: 1300 } : mv,
+              ),
+            }
+          : arm,
+      ),
+      laneGroups: withPocket.laneGroups.map((lg) =>
+        lg.id === 'lg-1361-1b' ? { ...lg, flowStraight: 998 } : lg,
+      ),
+    };
+    const heavyRes = calculateScenario(heavyStageA, j1361.meta);
+    const stageBRes = heavyRes.stageResults.find((s) => s.stageId === 'B')!;
+    expect(stageBRes.isFloorLocked).toBe(true);
+    expect(stageBRes.governedBy).toContain('Early Cut-Off G_min (5s)');
+    expect(stageBRes.actualGreenSec).toBe(5);
   });
 
   it('splits cyclic wrap-around Filter Arrow (last stage -> Stage A) across right continuation + left 2s R/A cap', () => {
@@ -828,36 +927,39 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
 
   it('keeps conservative base I=5s by default for arrows and deducts 2s R/A when filterArrowDeductRedAmber is enabled', () => {
     const j1361 = createTemplateProject('j1361');
-    const amCons = j1361.scenarios[0];
-    const pmCons = j1361.scenarios[1];
-
-    const amConsRes = calculateScenario(amCons, j1361.meta);
-    const pmConsRes = calculateScenario(pmCons, j1361.meta);
-
-    // Conservative default (false): SG 4 I=5s, SG 5 I=7s
-    expect(amCons.advancedOptions.filterArrowDeductRedAmber).toBe(false);
-    expect(amConsRes.laneResults.find((l) => l.laneId === 'lg-1361-4')!.intergreenSec).toBe(5);
-    expect(amConsRes.laneResults.find((l) => l.laneId === 'lg-1361-5')!.intergreenSec).toBe(7);
-
-    // Deduct 2s R/A enabled (true): SG 4 I=3s, SG 5 I=5s, lostTimeSec -2s, rcCyclePct improves
-    const amDed: ScenarioData = {
-      ...amCons,
-      advancedOptions: { ...amCons.advancedOptions, filterArrowDeductRedAmber: true },
+    // Construct a scenario where SG 4 (filter-early B+C) controls CPM Stage B+C so R.C. sensitivity is direct
+    const cons: ScenarioData = {
+      ...j1361.scenarios[0],
+      arms: j1361.scenarios[0].arms.map((arm) =>
+        arm.id === 'arm3'
+          ? {
+              ...arm,
+              movements: arm.movements.map((mv) =>
+                mv.id === '4' ? { ...mv, flowPcu: 620 } : mv,
+              ),
+            }
+          : arm,
+      ),
+      laneGroups: j1361.scenarios[0].laneGroups.map((lg) =>
+        lg.id === 'lg-1361-4' ? { ...lg, flowLeft: 620 } : lg,
+      ),
     };
-    const pmDed: ScenarioData = {
-      ...pmCons,
-      advancedOptions: { ...pmCons.advancedOptions, filterArrowDeductRedAmber: true },
+
+    const consRes = calculateScenario(cons, j1361.meta);
+    expect(cons.advancedOptions.filterArrowDeductRedAmber).toBe(false);
+    expect(consRes.laneResults.find((l) => l.laneId === 'lg-1361-4')!.intergreenSec).toBe(5);
+    expect(consRes.laneResults.find((l) => l.laneId === 'lg-1361-2b')!.intergreenSec).toBe(6);
+
+    const ded: ScenarioData = {
+      ...cons,
+      advancedOptions: { ...cons.advancedOptions, filterArrowDeductRedAmber: true },
     };
-    const amDedRes = calculateScenario(amDed, j1361.meta);
-    const pmDedRes = calculateScenario(pmDed, j1361.meta);
+    const dedRes = calculateScenario(ded, j1361.meta);
 
-    expect(amDedRes.laneResults.find((l) => l.laneId === 'lg-1361-4')!.intergreenSec).toBe(3);
-    expect(amDedRes.laneResults.find((l) => l.laneId === 'lg-1361-5')!.intergreenSec).toBe(5);
-    expect(amDedRes.lostTimeSec).toBe(amConsRes.lostTimeSec - 2);
-    expect(amDedRes.rcCyclePct).toBeGreaterThan(amConsRes.rcCyclePct);
-
-    // PM critical path shifts Stage B+C (SG 4 Filter Arrow) 5s -> 3s as well
-    expect(pmDedRes.lostTimeSec).toBe(pmConsRes.lostTimeSec - 2);
-    expect(pmDedRes.rcCyclePct).toBeGreaterThan(pmConsRes.rcCyclePct);
+    expect(dedRes.laneResults.find((l) => l.laneId === 'lg-1361-4')!.intergreenSec).toBe(3);
+    // Shared 2b still keeps host standard intergreen 6s
+    expect(dedRes.laneResults.find((l) => l.laneId === 'lg-1361-2b')!.intergreenSec).toBe(6);
+    expect(dedRes.lostTimeSec).toBe(consRes.lostTimeSec - 2);
+    expect(dedRes.rcCyclePct).toBeGreaterThan(consRes.rcCyclePct);
   });
 });

@@ -1488,11 +1488,11 @@ export function CycleTimingBar({
     const arrowBadgeLabel =
       hoveredRow.signalType === 'filter-early'
         ? lang === 'zh'
-          ? '早開濾行箭咀'
+          ? '濾行箭咀'
           : 'Filter Arrow'
         : hoveredRow.signalType === 'indicative-eco'
           ? lang === 'zh'
-            ? '早截指示箭咀'
+            ? '指示箭咀'
             : 'Indicative Arrow'
           : null;
     const stageDisplay = hoveredRow.isAllCycle
@@ -1592,8 +1592,8 @@ export function CycleTimingBar({
                         ? '銜接全綠'
                         : 'Terminated by Full Green'
                       : lang === 'zh'
-                        ? '隨主燈早截'
-                        : 'Cut off at host Amber'}
+                        ? '隨主燈轉黃結束（對頭早截保底）'
+                        : 'Terminated at host Amber (opposing ECO)'}
                     )
                   </span>
                   <span>

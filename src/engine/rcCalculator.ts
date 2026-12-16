@@ -12,9 +12,12 @@ import type {
 } from '../types/rc';
 import {
   getLaneStageConflict,
+  getLaneStageIds,
   getLaneTimingSpec,
   getStageDisplayIntergreen,
   groupConsecutiveStageRuns,
+  isIndicativeOnlyLane,
+  resolveAllMovementsPhasing,
   resolveControllingPedStageDuration,
   resolvePedCrossingPhasing,
   resolveStageTimingParts,
@@ -141,6 +144,11 @@ export function calculateScenario(
     });
   }
 
+  const indicativeOnlyLaneIds = new Set(
+    preLanes.filter((pl) => isIndicativeOnlyLane(pl.lane, scenario)).map((pl) => pl.lane.id),
+  );
+  const resolvedAllMvs = resolveAllMovementsPhasing(scenario);
+
   const stageBaseIntergreenMap = new Map<string, number>();
   const pedDurationMap = new Map<string, number>();
   const pedControllingMap = new Map<string, string | undefined>();
@@ -204,10 +212,12 @@ export function calculateScenario(
     }
 
     // Single-stage lanes running in stage u (plus proportional fallback for truly separated split lanes)
+    // Indicative-only arrow pocket lanes (opposing early cut-off) are excluded from CPM Critical y edges.
     let bestY = 0;
     let bestI = stageBaseIntergreenMap.get(stage.id) ?? 5;
     let bestScore = -1;
     for (const pl of preLanes) {
+      if (indicativeOnlyLaneIds.has(pl.lane.id)) continue;
       const lt = laneTimingMap.get(pl.lane.id)!;
       const isSingleHere =
         lt.runs.length === 1 &&
@@ -231,6 +241,7 @@ export function calculateScenario(
     const matchedLaneLabels: string[] = [];
     if (bestScore >= 0) {
       for (const pl of preLanes) {
+        if (indicativeOnlyLaneIds.has(pl.lane.id)) continue;
         const lt = laneTimingMap.get(pl.lane.id)!;
         const isSingleHere =
           lt.runs.length === 1 &&
@@ -282,6 +293,7 @@ export function calculateScenario(
   const allCycleLaneLabels: string[] = [];
 
   for (const pl of preLanes) {
+    if (indicativeOnlyLaneIds.has(pl.lane.id)) continue;
     const lt = laneTimingMap.get(pl.lane.id)!;
     if (lt.runs.length !== 1) continue;
     const run = lt.runs[0];
@@ -367,9 +379,23 @@ export function calculateScenario(
     for (let u = 0; u < numStages; u++) {
       const st = scenario.stages[u];
       const sEdge = singleEdgeByStage.get(u);
-      if (!st || st.type !== 'vehicle' || !sEdge || sEdge.y <= 0 || minVehActualGreenSec <= 0) continue;
+      const hasIndicativeOnStage = resolvedAllMvs.some(
+        (m) => m.signalType === 'indicative-eco' && m.stageIds.includes(st.id),
+      );
+      if (
+        !st ||
+        st.type !== 'vehicle' ||
+        !sEdge ||
+        (sEdge.y <= 0 && !hasIndicativeOnStage) ||
+        minVehActualGreenSec <= 0
+      ) {
+        continue;
+      }
       const floorW = minVehActualGreenSec + sEdge.edgeI;
-      const label = `G_min (${minVehActualGreenSec}s)`;
+      const label =
+        sEdge.y > 0
+          ? `G_min (${minVehActualGreenSec}s)`
+          : `Early Cut-Off G_min (${minVehActualGreenSec}s)`;
       upsertFloorEdge(`${u}`, {
         stageIndices: [u],
         y: 0,
@@ -707,32 +733,73 @@ export function calculateScenario(
           const allHavePositiveSingleY = subVehIndices.every(
             (k) => (singleEdgeByStage.get(k)?.y ?? 0) > 0,
           );
-          let subRaws: number[];
+          let subItems: Array<{ idx: number; raw: number; minVal: number }>;
           if (allHavePositiveSingleY) {
             const subWeights = subVehIndices.map((k) => singleEdgeByStage.get(k)!.y);
             const subWeightSum = subWeights.reduce((a, b) => a + b, 0);
-            subRaws = subWeights.map((w) => (w / subWeightSum) * subEffPool);
+            subItems = subVehIndices.map((k, sIdx) => ({
+              idx: k,
+              raw: (subWeights[sIdx] / subWeightSum) * subEffPool,
+              minVal: 1,
+            }));
           } else {
-            const reqs = subVehIndices.map(
-              (k) => ((singleEdgeByStage.get(k)?.y ?? 0) * evalC) / 0.9,
+            const posIndices = subVehIndices.filter(
+              (k) => (singleEdgeByStage.get(k)?.y ?? 0) > 0,
             );
-            const reqSum = reqs.reduce((a, b) => a + b, 0);
-            if (reqSum < subEffPool) {
-              const extraEach = (subEffPool - reqSum) / subVehIndices.length;
-              subRaws = reqs.map((rq) => Math.max(1, rq + extraEach));
-            } else {
-              subRaws = reqs.map((rq) =>
-                reqSum > 0
-                  ? (Math.max(rq, 1e-4) / reqSum) * subEffPool
-                  : subEffPool / subVehIndices.length,
+            const zeroIndices = subVehIndices.filter(
+              (k) => (singleEdgeByStage.get(k)?.y ?? 0) <= 0,
+            );
+            if (posIndices.length > 0 && zeroIndices.length > 0) {
+              const rawFloorEff = enforceMinStageGreens
+                ? Math.max(1, minVehActualGreenSec + 1)
+                : 1;
+              const zeroTarget = Math.max(
+                1,
+                Math.min(rawFloorEff, Math.floor(subEffPool / subVehIndices.length)),
               );
+              const remPool = Math.max(
+                posIndices.length,
+                subEffPool - zeroIndices.length * zeroTarget,
+              );
+              const posWeights = posIndices.map((k) => singleEdgeByStage.get(k)!.y);
+              const posWeightSum = posWeights.reduce((a, b) => a + b, 0);
+              subItems = subVehIndices.map((k) => {
+                const kY = singleEdgeByStage.get(k)?.y ?? 0;
+                if (kY <= 0) {
+                  return { idx: k, raw: zeroTarget, minVal: zeroTarget };
+                }
+                return {
+                  idx: k,
+                  raw:
+                    posWeightSum > 0
+                      ? (kY / posWeightSum) * remPool
+                      : remPool / posIndices.length,
+                  minVal: 1,
+                };
+              });
+            } else {
+              const reqs = subVehIndices.map(
+                (k) => ((singleEdgeByStage.get(k)?.y ?? 0) * evalC) / 0.9,
+              );
+              const reqSum = reqs.reduce((a, b) => a + b, 0);
+              let subRaws: number[];
+              if (reqSum < subEffPool) {
+                const extraEach = (subEffPool - reqSum) / subVehIndices.length;
+                subRaws = reqs.map((rq) => Math.max(1, rq + extraEach));
+              } else {
+                subRaws = reqs.map((rq) =>
+                  reqSum > 0
+                    ? (Math.max(rq, 1e-4) / reqSum) * subEffPool
+                    : subEffPool / subVehIndices.length,
+                );
+              }
+              subItems = subVehIndices.map((k, sIdx) => ({
+                idx: k,
+                raw: subRaws[sIdx],
+                minVal: 1,
+              }));
             }
           }
-          const subItems = subVehIndices.map((k, sIdx) => ({
-            idx: k,
-            raw: subRaws[sIdx],
-            minVal: 1,
-          }));
           const subAllocs = allocateLargestRemainder(subItems, subEffPool);
           subVehIndices.forEach((k, sIdx) => {
             const subSt = scenario.stages[k];
@@ -1105,14 +1172,38 @@ export function calculateScenario(
     const assignedStraight = armLanes.reduce((a, l) => a + Math.max(0, l.flowStraight || 0), 0);
     const assignedRight = armLanes.reduce((a, l) => a + Math.max(0, l.flowRight || 0), 0);
 
-    // Check y balance on non-flare, unlocked lanes sharing the same stage
-    const nonFlareResults = laneResults.filter((lr) => {
-      const lg = armLanes.find((a) => a.id === lr.laneId);
-      return lg && !lg.flowLocked && lg.flareLengthM <= 0 && lr.totalFlow > 0;
-    });
-    const maxY = nonFlareResults.reduce((m, r) => Math.max(m, r.y), 0);
-    const minY = nonFlareResults.length > 0 ? nonFlareResults.reduce((m, r) => Math.min(m, r.y), Infinity) : 0;
-    const ySpread = nonFlareResults.length > 1 ? maxY - minY : 0;
+    // Check y balance on unlocked, non-flare lanes sharing the same stage set and at least one shared turn
+    const comparableLanes = laneResults
+      .map((lr) => ({
+        lr,
+        lg: armLanes.find((a) => a.id === lr.laneId),
+      }))
+      .filter(
+        (item): item is { lr: LaneResult; lg: LaneGroup } =>
+          Boolean(
+            item.lg &&
+              !item.lg.flowLocked &&
+              item.lg.flareLengthM <= 0 &&
+              item.lr.totalFlow > 0,
+          ),
+      );
+    let maxY = 0;
+    let minY = Infinity;
+    let ySpread = 0;
+    for (let i = 0; i < comparableLanes.length; i++) {
+      const a = comparableLanes[i];
+      maxY = Math.max(maxY, a.lr.y);
+      minY = Math.min(minY, a.lr.y);
+      const aStageKey = getLaneStageIds(a.lg, scenario).join('+');
+      for (let j = i + 1; j < comparableLanes.length; j++) {
+        const b = comparableLanes[j];
+        const bStageKey = getLaneStageIds(b.lg, scenario).join('+');
+        const sharesTurn = a.lg.allowedTurns.some((t) => b.lg.allowedTurns.includes(t));
+        if (aStageKey === bStageKey && sharesTurn) {
+          ySpread = Math.max(ySpread, Math.abs(a.lr.y - b.lr.y));
+        }
+      }
+    }
     const balanced = ySpread <= 0.015;
 
     return {

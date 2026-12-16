@@ -943,13 +943,13 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                         <table className="data-table">
                           <thead>
                             <tr>
-                              <th style={{ width: 96 }}>{lang === 'zh' ? '流向 / 轉向' : 'Movement'}</th>
-                              <th className="num" style={{ width: 78 }}>{lang === 'zh' ? '流量 (pcu/h)' : 'Flow'}</th>
+                              <th style={{ width: 82 }}>{lang === 'zh' ? '流向 / 轉向' : 'Movement'}</th>
+                              <th className="num" style={{ width: 64 }}>{lang === 'zh' ? '流量 (pcu/h)' : 'Flow'}</th>
                               <th>{lang === 'zh' ? '運行燈期 Active Stages（可多選）' : 'Active Stages (multi-select)'}</th>
-                              <th style={{ width: 175 }}>{lang === 'zh' ? '燈號類型' : 'Signal Head'}</th>
-                              <th className="num" style={{ width: 76 }}>LS (s)</th>
-                              <th className="num" style={{ width: 76 }}>ECO (s)</th>
-                              <th className="num" style={{ width: 122 }}>
+                              <th style={{ minWidth: 184 }}>{lang === 'zh' ? '燈號類型' : 'Signal Head'}</th>
+                              <th className="num" style={{ width: 62 }}>LS (s)</th>
+                              <th className="num" style={{ width: 62 }}>ECO (s)</th>
+                              <th className="num" style={{ width: 108 }}>
                                 {lang === 'zh' ? '總綠燈間隔 I' : 'Total I (RC)'}
                               </th>
                             </tr>
@@ -1082,11 +1082,24 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                         )}
                                       </div>
                                     )}
+                                    {resolved.signalType === 'indicative-eco' && (
+                                      <div
+                                        style={{
+                                          marginTop: 5,
+                                          fontSize: 11,
+                                          color: 'var(--ink-muted)',
+                                        }}
+                                      >
+                                        {lang === 'zh'
+                                          ? '保底箭咀（對頭早截清場，不計入關鍵 y）'
+                                          : 'Non-critical (opposing ECO / pocket clearance)'}
+                                      </div>
+                                    )}
                                   </td>
                                   <td>
                                     <select
                                       className="select input-sm"
-                                      style={{ padding: '4px 22px 4px 6px', fontSize: 11.5 }}
+                                      style={{ minWidth: 176, padding: '4px 22px 4px 6px', fontSize: 11.5 }}
                                       aria-label={`Movement ${mv.id} signal type`}
                                       value={resolved.signalType}
                                       onChange={(e) => {
@@ -1102,17 +1115,17 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                       }}
                                     >
                                       <option value="standard">
-                                        {lang === 'zh' ? '標準三色燈 Standard' : 'Standard (Full)'}
+                                        {lang === 'zh' ? '標準三色燈' : 'Standard (Full)'}
                                       </option>
                                       <option value="filter-early">
                                         {lang === 'zh'
-                                          ? '早開濾行箭咀 (Filter → 全綠)'
-                                          : 'Filter Arrow (Early → Full)'}
+                                          ? '濾行箭咀（銜接全綠）'
+                                          : 'Filter (→ Full Green)'}
                                       </option>
                                       <option value="indicative-eco">
                                         {lang === 'zh'
-                                          ? '早截指示箭咀 (Indicative ECO)'
-                                          : 'Indicative Arrow (Early Cut-Off)'}
+                                          ? '指示箭咀（隨主燈轉黃）'
+                                          : 'Indicative (→ Amber)'}
                                       </option>
                                     </select>
                                   </td>
@@ -1874,7 +1887,7 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
             <div>
               <div style={{ fontWeight: 600 }}>
                 {lang === 'zh'
-                  ? '孭仔燈／指示箭咀於 R.C. 計算扣減 2s 紅黃燈 (Red/Amber)'
+                  ? '孭仔燈／濾行及指示箭咀於 R.C. 計算扣減 2s 紅黃燈 (Red/Amber)'
                   : 'Deduct 2s Red/Amber for Filter / Indicative Arrows (R.C. calc)'}
               </div>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>

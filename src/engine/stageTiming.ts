@@ -417,6 +417,17 @@ export function getLaneStageDisplayLabel(lane: LaneGroup, scenario: ScenarioData
   return stageIds.join('+');
 }
 
+export function isIndicativeOnlyLane(lane: LaneGroup, scenario: ScenarioData): boolean {
+  const arm = scenario.arms.find((a) => a.id === lane.armId);
+  if (!arm) return false;
+  const matched = arm.movements.flatMap((mv, idx) =>
+    lane.allowedTurns.includes(mv.turn)
+      ? [resolveMovementPhasing(arm, mv, idx, scenario)]
+      : [],
+  );
+  return matched.length > 0 && matched.every((m) => m.signalType === 'indicative-eco');
+}
+
 export function getLaneStageConflict(
   lane: LaneGroup,
   scenario: ScenarioData,
@@ -431,12 +442,30 @@ export function getLaneStageConflict(
   );
   if (matched.length < 2) return { hasConflict: false, details: [] };
 
-  const distinct = new Set(matched.map((m) => m.stageIds.join('+')));
+  // An indicative green arrow whose stage(s) are a subset of the lane's standard Full Green
+  // is a normal HK opposing early cut-off arrangement on a shared lane, not a stage conflict.
+  const stdStageSet = new Set(
+    matched.filter((m) => m.signalType === 'standard').flatMap((m) => m.stageIds),
+  );
+  const comparable =
+    stdStageSet.size > 0
+      ? matched.filter(
+          (m) =>
+            !(
+              m.signalType === 'indicative-eco' &&
+              m.stageIds.every((sid) => stdStageSet.has(sid))
+            ),
+        )
+      : matched;
+
+  if (comparable.length < 2) return { hasConflict: false, details: [] };
+
+  const distinct = new Set(comparable.map((m) => m.stageIds.join('+')));
   if (distinct.size <= 1) return { hasConflict: false, details: [] };
 
   return {
     hasConflict: true,
-    details: matched.map((m) => `${m.movementId}:${m.stageIds.join('+')}`),
+    details: comparable.map((m) => `${m.movementId}:${m.stageIds.join('+')}`),
   };
 }
 
@@ -480,17 +509,34 @@ export function getLaneTimingSpec(lane: LaneGroup, scenario: ScenarioData): Lane
         ? [{ mv, res: resolveMovementPhasing(arm, mv, idx, scenario) }]
         : [],
     );
-    const hasExplicit = matched.some(
+    const stdStageSet = new Set(
+      matched
+        .filter(({ res }) => res.signalType === 'standard')
+        .flatMap(({ res }) => res.stageIds),
+    );
+    const filteredPool =
+      stdStageSet.size > 0
+        ? matched.filter(
+            ({ res }) =>
+              !(
+                res.signalType === 'indicative-eco' &&
+                res.stageIds.every((sid) => stdStageSet.has(sid))
+              ),
+          )
+        : matched;
+    const timingPool = filteredPool.length > 0 ? filteredPool : matched;
+
+    const hasExplicit = timingPool.some(
       ({ mv }) =>
         mv.lsSec !== undefined ||
         mv.ecoSec !== undefined ||
         (mv.signalType !== undefined && mv.signalType !== 'standard'),
     );
-    if (matched.length > 0 && hasExplicit) {
-      const lsSec = Math.max(...matched.map(({ res }) => res.lsSec));
-      const ecoSec = Math.max(...matched.map(({ res }) => res.ecoSec));
+    if (timingPool.length > 0 && hasExplicit) {
+      const lsSec = Math.max(...timingPool.map(({ res }) => res.lsSec));
+      const ecoSec = Math.max(...timingPool.map(({ res }) => res.ecoSec));
       const deductRa = Boolean(scenario.advancedOptions?.filterArrowDeductRedAmber);
-      const allArrow = matched.every(({ res }) => res.signalType !== 'standard');
+      const allArrow = timingPool.every(({ res }) => res.signalType !== 'standard');
       const baseI = deductRa && allArrow ? HK_AMBER_SEC : HK_BASE_INTERGREEN_SEC;
       return {
         stageIds,
