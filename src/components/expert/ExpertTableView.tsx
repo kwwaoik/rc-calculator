@@ -1,5 +1,9 @@
-import { Lock, RotateCcw, Scale, Unlock, Wand2 } from 'lucide-react';
-import { autoAllocateGreenTimes, autoBalanceAllArms } from '../../engine/laneBalancer';
+import { Lock, RotateCcw, Scale, Unlock, Wand2, Zap } from 'lucide-react';
+import {
+  applyLiveAutoBalance,
+  autoAllocateGreenTimes,
+  autoBalanceAllArms,
+} from '../../engine/laneBalancer';
 import { isStraightOnlyLane } from '../../engine/rcCalculator';
 import {
   getLaneStageDisplayLabel,
@@ -41,12 +45,44 @@ export function ExpertTableView({
   const t = DICT[lang];
   const vehicleStages = scenario.stages.filter((s) => s.type === 'vehicle');
   const useDetailedPed = Boolean(scenario.advancedOptions?.enableDetailedPedPhases);
+  const autoBalanceOn = scenario.advancedOptions?.autoBalanceFlows ?? true;
+  const autoBalanceInt = scenario.advancedOptions?.autoBalanceInteger ?? true;
 
   const updateLane = (id: string, patch: Partial<LaneGroup>) => {
     onUpdateScenario((prev) => ({
       ...prev,
       laneGroups: prev.laneGroups.map((lg) => (lg.id === id ? { ...lg, ...patch } : lg)),
     }));
+  };
+
+  const updateLaneGeometry = (lane: LaneGroup, patch: Partial<LaneGroup>) => {
+    onUpdateScenario((prev) =>
+      applyLiveAutoBalance(
+        {
+          ...prev,
+          laneGroups: prev.laneGroups.map((lg) => (lg.id === lane.id ? { ...lg, ...patch } : lg)),
+        },
+        [lane.armId],
+      ),
+    );
+  };
+
+  const updateLaneFlow = (
+    lane: LaneGroup,
+    patch: Partial<Pick<LaneGroup, 'flowLeft' | 'flowStraight' | 'flowRight'>>,
+  ) => {
+    onUpdateScenario((prev) => {
+      const liveOn = prev.advancedOptions?.autoBalanceFlows ?? true;
+      const next: ScenarioData = {
+        ...prev,
+        laneGroups: prev.laneGroups.map((lg) =>
+          lg.id === lane.id
+            ? { ...lg, ...patch, ...(liveOn ? { flowLocked: true } : {}) }
+            : lg,
+        ),
+      };
+      return liveOn ? applyLiveAutoBalance(next, [lane.armId]) : next;
+    });
   };
 
   return (
@@ -77,17 +113,74 @@ export function ExpertTableView({
                 value={scenario.cycleTimeSec > 0 ? scenario.cycleTimeSec : ''}
                 onChange={(e) => {
                   const parsed = parseInt(e.target.value, 10);
-                  onUpdateScenario((prev) => ({
-                    ...prev,
-                    cycleTimeSec: Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(240, parsed)),
-                  }));
+                  onUpdateScenario((prev) =>
+                    applyLiveAutoBalance({
+                      ...prev,
+                      cycleTimeSec: Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(240, parsed)),
+                    }),
+                  );
                 }}
               />
             </label>
             <button
               type="button"
+              className="btn btn-sm"
+              aria-pressed={autoBalanceOn}
+              style={{
+                background: autoBalanceOn ? 'var(--sig-green-bg)' : 'var(--sig-amber-bg)',
+                borderColor: autoBalanceOn ? 'var(--sig-green-border)' : 'var(--sig-amber-border)',
+                color: autoBalanceOn ? 'var(--sig-green)' : 'var(--sig-amber)',
+                fontWeight: 700,
+              }}
+              onClick={() =>
+                onUpdateScenario((prev) => {
+                  const nextOn = !(prev.advancedOptions?.autoBalanceFlows ?? true);
+                  const roundInt = prev.advancedOptions?.autoBalanceInteger ?? true;
+                  const next: ScenarioData = {
+                    ...prev,
+                    advancedOptions: { ...prev.advancedOptions, autoBalanceFlows: nextOn },
+                  };
+                  return nextOn ? autoBalanceAllArms(next, roundInt) : next;
+                })
+              }
+            >
+              <Zap size={13} />
+              {autoBalanceOn
+                ? lang === 'zh'
+                  ? '自動平衡: 開'
+                  : 'Auto y: ON'
+                : lang === 'zh'
+                  ? '手動車流'
+                  : 'Auto y: OFF'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-pressed={autoBalanceInt}
+              onClick={() =>
+                onUpdateScenario((prev) => {
+                  const nextInt = !(prev.advancedOptions?.autoBalanceInteger ?? true);
+                  const liveOn = prev.advancedOptions?.autoBalanceFlows ?? true;
+                  const next: ScenarioData = {
+                    ...prev,
+                    advancedOptions: { ...prev.advancedOptions, autoBalanceInteger: nextInt },
+                  };
+                  return liveOn ? autoBalanceAllArms(next, nextInt) : next;
+                })
+              }
+            >
+              {autoBalanceInt
+                ? lang === 'zh'
+                  ? '✓ 整數'
+                  : '✓ Int'
+                : lang === 'zh'
+                  ? '小數'
+                  : 'Dec'}
+            </button>
+            <button
+              type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => onUpdateScenario((prev) => autoBalanceAllArms(prev, false))}
+              onClick={() => onUpdateScenario((prev) => autoBalanceAllArms(prev, autoBalanceInt))}
             >
               <Scale size={14} />
               {t.autoBalanceY}
@@ -173,9 +266,12 @@ export function ExpertTableView({
                                         : [...resolvedMv.stageIds, s.id];
                                       if (nextSet.length === 0) return;
                                       onUpdateScenario((prev) =>
-                                        updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
-                                          stageIds: nextSet,
-                                        }),
+                                        applyLiveAutoBalance(
+                                          updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
+                                            stageIds: nextSet,
+                                          }),
+                                          [arm.id],
+                                        ),
                                       );
                                     }}
                                   >
@@ -195,19 +291,24 @@ export function ExpertTableView({
                               value={mv.flowPcu}
                               onChange={(e) => {
                                 const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                onUpdateScenario((prev) => ({
-                                  ...prev,
-                                  arms: prev.arms.map((a) =>
-                                    a.id === arm.id
-                                      ? {
-                                          ...a,
-                                          movements: a.movements.map((m, idx) =>
-                                            idx === mvIdx ? { ...m, flowPcu: val } : m,
-                                          ),
-                                        }
-                                      : a,
+                                onUpdateScenario((prev) =>
+                                  applyLiveAutoBalance(
+                                    {
+                                      ...prev,
+                                      arms: prev.arms.map((a) =>
+                                        a.id === arm.id
+                                          ? {
+                                              ...a,
+                                              movements: a.movements.map((m, idx) =>
+                                                idx === mvIdx ? { ...m, flowPcu: val } : m,
+                                              ),
+                                            }
+                                          : a,
+                                      ),
+                                    },
+                                    [arm.id],
                                   ),
-                                }));
+                                );
                               }}
                             />
                           </td>
@@ -707,7 +808,11 @@ export function ExpertTableView({
                                   ? '鎖定車流（自動平衡時保持固定）'
                                   : 'Lock flow during Auto-Balance'
                             }
-                            onClick={() => updateLane(lg.id, { flowLocked: !isFlowLocked })}
+                            onClick={() =>
+                              isFlowLocked
+                                ? updateLaneGeometry(lg, { flowLocked: false })
+                                : updateLane(lg.id, { flowLocked: true })
+                            }
                           >
                             {isFlowLocked ? <Lock size={12} /> : <Unlock size={12} />}
                           </button>
@@ -735,7 +840,7 @@ export function ExpertTableView({
                           className="input input-sm input-num"
                           style={{ width: 62 }}
                           value={lg.laneWidthM}
-                          onValueChange={(v) => updateLane(lg.id, { laneWidthM: v })}
+                          onValueChange={(v) => updateLaneGeometry(lg, { laneWidthM: v })}
                         />
                       </td>
                       <td>
@@ -748,7 +853,7 @@ export function ExpertTableView({
                           className="input input-sm input-num"
                           style={{ width: 48 }}
                           value={lg.numLanes}
-                          onValueChange={(v) => updateLane(lg.id, { numLanes: v })}
+                          onValueChange={(v) => updateLaneGeometry(lg, { numLanes: v })}
                         />
                       </td>
                       <td className="num">
@@ -772,7 +877,7 @@ export function ExpertTableView({
                             className="input input-sm input-num"
                             style={{ width: 54 }}
                             value={lg.turningRadiusM}
-                            onValueChange={(v) => updateLane(lg.id, { turningRadiusM: v })}
+                            onValueChange={(v) => updateLaneGeometry(lg, { turningRadiusM: v })}
                           />
                         )}
                       </td>
@@ -780,7 +885,7 @@ export function ExpertTableView({
                         <input
                           type="checkbox"
                           checked={lg.opposing}
-                          onChange={(e) => updateLane(lg.id, { opposing: e.target.checked })}
+                          onChange={(e) => updateLaneGeometry(lg, { opposing: e.target.checked })}
                         />
                       </td>
                       <td>
@@ -789,7 +894,7 @@ export function ExpertTableView({
                           style={{ width: 62 }}
                           value={lg.nearside}
                           onChange={(e) =>
-                            updateLane(lg.id, { nearside: e.target.value as NearsideType })
+                            updateLaneGeometry(lg, { nearside: e.target.value as NearsideType })
                           }
                         >
                           <option value="none">-</option>
@@ -807,7 +912,7 @@ export function ExpertTableView({
                             className="input input-sm input-num"
                             style={{ width: 54 }}
                             value={lg.uphillGradientPct}
-                            onValueChange={(v) => updateLane(lg.id, { uphillGradientPct: v })}
+                            onValueChange={(v) => updateLaneGeometry(lg, { uphillGradientPct: v })}
                           />
                         </td>
                       )}
@@ -821,7 +926,7 @@ export function ExpertTableView({
                             className="input input-sm input-num"
                             style={{ width: 68, ...lockedFlowStyle }}
                             value={lg.flowLeft}
-                            onValueChange={(v) => updateLane(lg.id, { flowLeft: v })}
+                            onValueChange={(v) => updateLaneFlow(lg, { flowLeft: v })}
                           />
                         ) : (
                           <span style={{ color: 'var(--ink-muted)' }}>--</span>
@@ -837,7 +942,7 @@ export function ExpertTableView({
                             className="input input-sm input-num"
                             style={{ width: 72, ...lockedFlowStyle }}
                             value={lg.flowStraight}
-                            onValueChange={(v) => updateLane(lg.id, { flowStraight: v })}
+                            onValueChange={(v) => updateLaneFlow(lg, { flowStraight: v })}
                           />
                         ) : (
                           <span style={{ color: 'var(--ink-muted)' }}>--</span>
@@ -853,7 +958,7 @@ export function ExpertTableView({
                             className="input input-sm input-num"
                             style={{ width: 68, ...lockedFlowStyle }}
                             value={lg.flowRight}
-                            onValueChange={(v) => updateLane(lg.id, { flowRight: v })}
+                            onValueChange={(v) => updateLaneFlow(lg, { flowRight: v })}
                           />
                         ) : (
                           <span style={{ color: 'var(--ink-muted)' }}>--</span>
@@ -868,7 +973,7 @@ export function ExpertTableView({
                           className="input input-sm input-num"
                           style={{ width: 54 }}
                           value={lg.flareLengthM}
-                          onValueChange={(v) => updateLane(lg.id, { flareLengthM: v })}
+                          onValueChange={(v) => updateLaneGeometry(lg, { flareLengthM: v })}
                         />
                       </td>
                       <td>
@@ -887,7 +992,7 @@ export function ExpertTableView({
                           }}
                           value={lg.shareEffectPcu}
                           onValueChange={(v) =>
-                            updateLane(lg.id, {
+                            updateLaneGeometry(lg, {
                               shareEffectPcu: v,
                             })
                           }

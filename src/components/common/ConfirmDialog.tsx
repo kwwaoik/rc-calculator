@@ -10,8 +10,10 @@ export interface ConfirmDialogProps {
   bullets?: string[];
   footerNote?: string;
   confirmLabel: string;
+  secondaryLabel?: string;
   cancelLabel?: string;
   onConfirm: () => void;
+  onSecondary?: () => void;
   onCancel: () => void;
 }
 
@@ -30,8 +32,10 @@ export function ConfirmDialog({
   bullets,
   footerNote,
   confirmLabel,
+  secondaryLabel,
   cancelLabel = 'Cancel',
   onConfirm,
+  onSecondary,
   onCancel,
 }: ConfirmDialogProps) {
   const titleId = useId();
@@ -131,6 +135,11 @@ export function ConfirmDialog({
           {mode !== 'alert' && (
             <button type="button" className="btn" onClick={onCancel}>
               {cancelLabel}
+            </button>
+          )}
+          {secondaryLabel && onSecondary && (
+            <button type="button" className="btn" onClick={onSecondary}>
+              {secondaryLabel}
             </button>
           )}
           <button

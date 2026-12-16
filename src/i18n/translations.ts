@@ -145,7 +145,7 @@ export const DICT: Record<Language, Dictionary> = {
     wizardStepDescs: [
       '設定路口基本資料、各方向來車及轉向車流 (pcu/h)',
       '配置燈期次序 (Stage)、綠燈間隔、週期時間 C 及進階 TPDM 選項',
-      '設定每條行車線幾何參數並一鍵自動平衡共用車道 y 值',
+      '設定每條行車線幾何參數；系統預設即時自動平衡共用車道 y 值',
       '檢視儲備容量 R.C.、飽和度 X、排隊長度，微調綠燈及匯出報告',
     ],
     projectLabel: '目前路口專案',
@@ -181,7 +181,7 @@ export const DICT: Record<Language, Dictionary> = {
     wizardStepDescs: [
       'Configure junction metadata, approach arms, and turning demands (pcu/h)',
       'Configure signal stages, intergreens, cycle time C, and optional TPDM checks',
-      'Define lane groups and run 1-click Auto-Balance y across shared lanes',
+      'Define lane groups; Live Auto-Balance y across shared lanes is ON by default',
       'Review R.C.(C), R.C.ult, saturation X, queues, fine-tune green, and export',
     ],
     projectLabel: 'Active Project',

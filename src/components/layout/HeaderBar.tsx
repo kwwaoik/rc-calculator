@@ -5,6 +5,7 @@ import {
   FolderPlus,
   GitCompare,
   Globe,
+  HelpCircle,
   Info,
   ListChecks,
   Plus,
@@ -39,6 +40,7 @@ interface HeaderBarProps {
   onSaveJson: () => void;
   onImportJson: (raw: string) => void;
   onOpenAbout: () => void;
+  onOpenGuide: () => void;
 }
 
 export function HeaderBar({
@@ -61,6 +63,7 @@ export function HeaderBar({
   onSaveJson,
   onImportJson,
   onOpenAbout,
+  onOpenGuide,
 }: HeaderBarProps) {
   const t = DICT[lang];
 
@@ -158,6 +161,16 @@ export function HeaderBar({
             >
               <Globe size={14} />
               {t.langToggle}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onOpenGuide}
+              title={lang === 'zh' ? '查看快速上手指南（Excel 對照）' : 'Quick Start Guide (Excel mapping)'}
+              aria-label={lang === 'zh' ? '使用指南' : 'Guide'}
+            >
+              <HelpCircle size={14} />
+              {lang === 'zh' ? '使用指南' : 'Guide'}
             </button>
             <button
               type="button"

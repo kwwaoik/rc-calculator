@@ -1,9 +1,14 @@
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, FileSpreadsheet, Zap } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AboutDialog } from './components/common/AboutDialog';
 import { AlertsPanel } from './components/common/AlertsPanel';
 import { ConfirmDialog, type ConfirmDialogProps } from './components/common/ConfirmDialog';
 import { KpiStrip } from './components/common/KpiStrip';
+import {
+  QuickStartGuideDialog,
+  hasSeenQuickStartGuide,
+  markQuickStartGuideSeen,
+} from './components/common/QuickStartGuideDialog';
 import { CycleTimingBar } from './components/diagrams/CycleTimingBar';
 import { JunctionDiagramSvg } from './components/diagrams/JunctionDiagramSvg';
 import { StagePhasingSvg } from './components/diagrams/StagePhasingSvg';
@@ -18,6 +23,11 @@ import {
   createCswrSampleProject,
   createTemplateProject,
 } from './data/presets';
+import {
+  autoAllocateGreenTimes,
+  autoBalanceAllArms,
+  getScenarioFlowSyncSummary,
+} from './engine/laneBalancer';
 import { calculateScenario } from './engine/rcCalculator';
 import { DICT } from './i18n/translations';
 import {
@@ -50,7 +60,13 @@ const ExpertTableView = lazy(() =>
 type ActiveDialog =
   | { kind: 'delete-project'; projectId: string; projectName: string }
   | { kind: 'reset-sample' }
-  | { kind: 'missing-share-notes'; target: 'Excel' | 'PDF'; missing: string[] }
+  | { kind: 'unbalanced-export'; target: 'Excel' | 'PDF'; issues: string[]; canFix: boolean }
+  | {
+      kind: 'missing-share-notes';
+      target: 'Excel' | 'PDF';
+      missing: string[];
+      projectSnapshot?: RcProject;
+    }
   | { kind: 'import-error' };
 
 export function App() {
@@ -63,6 +79,7 @@ export function App() {
   const [selectedArmId, setSelectedArmId] = useState<string | undefined>(undefined);
   const [activeDialog, setActiveDialog] = useState<ActiveDialog | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => !hasSeenQuickStartGuide());
   const [storageWarning, setStorageWarning] = useState(false);
 
   const activeProject = useMemo(
@@ -80,6 +97,11 @@ export function App() {
   const result = useMemo(
     () => calculateScenario(activeScenario, activeProject.meta),
     [activeScenario, activeProject.meta],
+  );
+
+  const flowSync = useMemo(
+    () => getScenarioFlowSyncSummary(activeScenario, result),
+    [activeScenario, result],
   );
 
   useEffect(() => {
@@ -223,6 +245,29 @@ export function App() {
     }
   };
 
+  const handleCloseGuide = () => {
+    markQuickStartGuideSeen();
+    setGuideOpen(false);
+  };
+
+  const goToWizardStep = (step: number) => {
+    setWizardStep(step);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleJumpToStep3 = (armId?: string) => {
+    if (armId) setSelectedArmId(armId);
+    setViewMode('wizard');
+    setWizardStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickBalanceScenario = () => {
+    updateActiveScenario((prev) =>
+      autoBalanceAllArms(prev, prev.advancedOptions?.autoBalanceInteger ?? true),
+    );
+  };
+
   const getMissingShareNoteLanes = (scenariosToCheck: ScenarioData[]): string[] => {
     const missing: string[] = [];
     for (const sc of scenariosToCheck) {
@@ -237,27 +282,81 @@ export function App() {
     return missing;
   };
 
-  const runExportExcel = async () => {
+  const getProjectBalanceIssues = (
+    scenariosToCheck: ScenarioData[],
+  ): { issues: string[]; canFix: boolean } => {
+    const issues: string[] = [];
+    let canFix = false;
+    for (const sc of scenariosToCheck) {
+      const scRes = calculateScenario(sc, activeProject.meta);
+      const sync = getScenarioFlowSyncSummary(sc, scRes);
+      const prefix = scenariosToCheck.length > 1 ? `${sc.name} — ` : '';
+      for (const ab of sync.mismatchArms) {
+        issues.push(
+          lang === 'zh'
+            ? `${prefix}${ab.armName}：車道分配總流量與需求不符`
+            : `${prefix}${ab.armName}: assigned lane flows mismatch demand`,
+        );
+      }
+      for (const ab of sync.imbalancedArms) {
+        issues.push(
+          lang === 'zh'
+            ? `${prefix}${ab.armName}：並列共用車道 y 值未平衡 (Δy=${ab.ySpread.toFixed(3)})`
+            : `${prefix}${ab.armName}: parallel lane y imbalanced (Δy=${ab.ySpread.toFixed(3)})`,
+        );
+      }
+      if (sync.canFixWithAutoBalance) canFix = true;
+    }
+    return { issues, canFix };
+  };
+
+  const runExportExcel = async (projOverride?: RcProject) => {
     const { downloadProjectExcel } = await import('./export/excelExporter');
-    await downloadProjectExcel(activeProject);
+    await downloadProjectExcel(projOverride ?? activeProject);
+  };
+
+  const proceedExportAfterBalance = async (
+    target: 'Excel' | 'PDF',
+    projOverride?: RcProject,
+  ) => {
+    const proj = projOverride ?? activeProject;
+    const targetScenarios =
+      target === 'Excel'
+        ? proj.scenarios
+        : [proj.scenarios.find((s) => s.id === proj.activeScenarioId) ?? proj.scenarios[0]];
+    const missing = getMissingShareNoteLanes(targetScenarios);
+    if (missing.length > 0) {
+      setActiveDialog({
+        kind: 'missing-share-notes',
+        target,
+        missing,
+        projectSnapshot: proj,
+      });
+      return;
+    }
+    if (target === 'Excel') {
+      await runExportExcel(proj);
+    } else {
+      requestAnimationFrame(() => window.print());
+    }
   };
 
   const handleExportExcel = async () => {
-    const missing = getMissingShareNoteLanes(activeProject.scenarios);
-    if (missing.length > 0) {
-      setActiveDialog({ kind: 'missing-share-notes', target: 'Excel', missing });
+    const { issues, canFix } = getProjectBalanceIssues(activeProject.scenarios);
+    if (issues.length > 0) {
+      setActiveDialog({ kind: 'unbalanced-export', target: 'Excel', issues, canFix });
       return;
     }
-    await runExportExcel();
+    await proceedExportAfterBalance('Excel');
   };
 
   const handlePrintPdf = () => {
-    const missing = getMissingShareNoteLanes([activeScenario]);
-    if (missing.length > 0) {
-      setActiveDialog({ kind: 'missing-share-notes', target: 'PDF', missing });
+    const { issues, canFix } = getProjectBalanceIssues([activeScenario]);
+    if (issues.length > 0) {
+      setActiveDialog({ kind: 'unbalanced-export', target: 'PDF', issues, canFix });
       return;
     }
-    window.print();
+    void proceedExportAfterBalance('PDF');
   };
 
   const dialogProps: Omit<ConfirmDialogProps, 'open' | 'onCancel'> | null = (() => {
@@ -277,6 +376,62 @@ export function App() {
           const targetId = activeDialog.projectId;
           setActiveDialog(null);
           executeDeleteProject(targetId);
+        },
+      };
+    }
+    if (activeDialog.kind === 'unbalanced-export') {
+      return {
+        mode: 'confirm',
+        tone: 'warning',
+        title:
+          lang === 'zh'
+            ? '車道流量尚未平衡'
+            : 'Unbalanced Lane Flows Detected',
+        message:
+          lang === 'zh'
+            ? `以下路臂的車道分配尚未與輸入需求同步，直接匯出 ${activeDialog.target} 會導致 R.C. 數值不準確：`
+            : `The following arm(s) have unsynchronized lane flows. Exporting ${activeDialog.target} now may show inaccurate R.C.:`,
+        bullets: activeDialog.issues,
+        footerNote: activeDialog.canFix
+          ? lang === 'zh'
+            ? '建議點擊「自動平衡並繼續匯出」立即修正再輸出；如屬特定設計亦可選擇仍直接匯出。'
+            : 'Click "Auto-Balance & Continue" to balance all unlocked lanes cleanly before exporting.'
+          : lang === 'zh'
+            ? '部分路臂缺少允許轉向車道或已全數鎖定車流，建議前往步驟 3 補齊車道箭咀後再匯出。'
+            : 'Some arms lack matching lane turn arrows or have all lanes locked. Review Step 3 before exporting.',
+        confirmLabel: activeDialog.canFix
+          ? lang === 'zh'
+            ? '自動平衡並繼續匯出'
+            : 'Auto-Balance & Continue'
+          : lang === 'zh'
+            ? '前往步驟 3 修正'
+            : 'Go to Step 3',
+        secondaryLabel: lang === 'zh' ? '仍直接匯出' : 'Export Anyway',
+        cancelLabel: lang === 'zh' ? '返回檢查' : 'Go Back',
+        onConfirm: () => {
+          const target = activeDialog.target;
+          const canFix = activeDialog.canFix;
+          setActiveDialog(null);
+          if (!canFix) {
+            handleJumpToStep3(flowSync.missingCoverageArmIds[0] ?? flowSync.mismatchArms[0]?.armId);
+            return;
+          }
+          const balancedProject: RcProject = {
+            ...activeProject,
+            updatedAt: new Date().toISOString(),
+            scenarios: activeProject.scenarios.map((sc) =>
+              autoBalanceAllArms(sc, sc.advancedOptions?.autoBalanceInteger ?? true),
+            ),
+          };
+          setProjects((prev) =>
+            prev.map((proj) => (proj.id === activeProject.id ? balancedProject : proj)),
+          );
+          void proceedExportAfterBalance(target, balancedProject);
+        },
+        onSecondary: () => {
+          const target = activeDialog.target;
+          setActiveDialog(null);
+          void proceedExportAfterBalance(target);
         },
       };
     }
@@ -304,9 +459,10 @@ export function App() {
         cancelLabel: lang === 'zh' ? '返回補充' : 'Go Back',
         onConfirm: () => {
           const target = activeDialog.target;
+          const snapshot = activeDialog.projectSnapshot;
           setActiveDialog(null);
           if (target === 'Excel') {
-            void runExportExcel();
+            void runExportExcel(snapshot);
           } else {
             requestAnimationFrame(() => window.print());
           }
@@ -371,6 +527,7 @@ export function App() {
         onSaveJson={() => downloadProjectJson(activeProject)}
         onImportJson={handleImportJson}
         onOpenAbout={() => setAboutOpen(true)}
+        onOpenGuide={() => setGuideOpen(true)}
       />
 
       {storageWarning && (
@@ -405,6 +562,88 @@ export function App() {
       )}
 
       <main className="main-container no-print">
+        {viewMode !== 'compare' && (flowSync.hasAnyFlowIssue || flowSync.cycleMismatch) && (
+          <div
+            className={`guardrail-banner ${flowSync.hasFlowMismatch ? 'error' : 'warning'}`}
+            role="status"
+          >
+            {flowSync.hasAnyFlowIssue ? (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <AlertTriangle size={17} style={{ flexShrink: 0 }} />
+                  <div>
+                    <strong>
+                      {flowSync.hasFlowMismatch
+                        ? lang === 'zh'
+                          ? '車道流量尚未與需求同步，目前顯示的 R.C. / 飽和度可能尚未準確'
+                          : 'Lane flows do not match approach demand — displayed R.C. & saturation may be stale'
+                        : lang === 'zh'
+                          ? '並列共用車道 y 值尚未平衡 (Δy > 0.015)'
+                          : 'Parallel shared lane y-values are unbalanced (Δy > 0.015)'}
+                    </strong>
+                    <div style={{ fontSize: 12, opacity: 0.92, marginTop: 2 }}>
+                      {lang === 'zh' ? '影響路臂：' : 'Affected arm(s): '}
+                      {[...flowSync.mismatchArms, ...flowSync.imbalancedArms]
+                        .map((a) => a.armName)
+                        .join(lang === 'zh' ? '、' : ', ')}
+                      {flowSync.missingCoverageArms.length > 0 &&
+                        (lang === 'zh'
+                          ? '（部分路臂尚未設定對應轉向箭咀或車道全數鎖定）'
+                          : ' (missing matching lane arrow coverage or all lanes locked)')}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {flowSync.canFixWithAutoBalance && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={handleQuickBalanceScenario}
+                    >
+                      <Zap size={13} />
+                      {lang === 'zh' ? '⚡ 立即自動平衡所有車道' : '⚡ Auto-Balance All Arms'}
+                    </button>
+                  )}
+                  {(flowSync.missingCoverageArms.length > 0 || !flowSync.canFixWithAutoBalance) && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        handleJumpToStep3(
+                          flowSync.missingCoverageArmIds[0] ?? flowSync.mismatchArms[0]?.armId,
+                        )
+                      }
+                    >
+                      {lang === 'zh' ? '前往步驟 3 檢查車道箭咀' : 'Check Lane Arrows (Step 3)'}
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <AlertTriangle size={17} style={{ flexShrink: 0 }} />
+                  <span>
+                    <strong>
+                      {lang === 'zh'
+                        ? `綠燈＋間隔總和 (${result.allocatedCycleSumSec.toFixed(0)}s) 與週期 C (${result.cycleTimeSec}s) 未閉合`
+                        : `Stage greens + intergreens (${result.allocatedCycleSumSec.toFixed(0)}s) ≠ Cycle C (${result.cycleTimeSec}s)`}
+                    </strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => updateActiveScenario((prev) => autoAllocateGreenTimes(prev))}
+                >
+                  <Zap size={13} />
+                  {lang === 'zh' ? '⚡ 自動分配綠燈時間' : '⚡ Auto-Allocate Green'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
         {viewMode === 'wizard' && (
           <div className="wizard-layout">
             {/* Left Primary Wizard Content */}
@@ -415,6 +654,15 @@ export function App() {
                 lang={lang}
                 isNewJunction={activeProject.meta.isNewJunction}
                 compact
+                flowMismatch={flowSync.hasFlowMismatch}
+                yImbalance={flowSync.hasYImbalance}
+                canAutoBalance={flowSync.canFixWithAutoBalance}
+                onQuickBalance={handleQuickBalanceScenario}
+                onJumpToStep3={() =>
+                  handleJumpToStep3(
+                    flowSync.missingCoverageArmIds[0] ?? flowSync.mismatchArms[0]?.armId,
+                  )
+                }
               />
 
               {/* 4-Step Progress Stepper */}
@@ -422,14 +670,46 @@ export function App() {
                 {t.wizardSteps.map((stepTitle, idx) => {
                   const active = wizardStep === idx;
                   const done = wizardStep > idx;
+                  const stepStatus: 'ok' | 'warn' | 'error' = (() => {
+                    if (idx === 0) {
+                      return activeScenario.arms.length === 0 || result.totalDemandPcu <= 0
+                        ? 'warn'
+                        : 'ok';
+                    }
+                    if (idx === 1) {
+                      return activeScenario.cycleTimeSec <= 0 || activeScenario.stages.length === 0
+                        ? 'warn'
+                        : 'ok';
+                    }
+                    if (idx === 2) {
+                      if (flowSync.hasFlowMismatch) return 'error';
+                      if (flowSync.hasYImbalance || activeScenario.laneGroups.length === 0) {
+                        return 'warn';
+                      }
+                      return 'ok';
+                    }
+                    return flowSync.cycleMismatch ? 'warn' : 'ok';
+                  })();
                   return (
                     <button
                       key={stepTitle}
                       type="button"
                       className={`step-btn ${active ? 'active' : done ? 'done' : ''}`}
-                      onClick={() => setWizardStep(idx)}
+                      onClick={() => goToWizardStep(idx)}
                     >
                       <span className="step-title">{stepTitle}</span>
+                      {stepStatus !== 'ok' ? (
+                        <span
+                          className={`step-status-pill ${stepStatus}`}
+                          aria-label={stepStatus === 'error' ? 'Error' : 'Attention'}
+                        >
+                          !
+                        </span>
+                      ) : !active ? (
+                        <span className="step-status-pill ok" aria-hidden="true">
+                          ✓
+                        </span>
+                      ) : null}
                       <span className="step-desc">{t.wizardStepDescs[idx]}</span>
                     </button>
                   );
@@ -486,7 +766,7 @@ export function App() {
                   type="button"
                   className="btn"
                   disabled={wizardStep === 0}
-                  onClick={() => setWizardStep((s) => Math.max(0, s - 1))}
+                  onClick={() => goToWizardStep(Math.max(0, wizardStep - 1))}
                 >
                   <ArrowLeft size={15} />
                   {t.back}
@@ -494,15 +774,35 @@ export function App() {
                 <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
                   {wizardStep + 1} / 4 — {t.wizardSteps[wizardStep]}
                 </span>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={wizardStep === 3}
-                  onClick={() => setWizardStep((s) => Math.min(3, s + 1))}
-                >
-                  {t.next}
-                  <ArrowRight size={15} />
-                </button>
+                {wizardStep < 3 ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => goToWizardStep(wizardStep + 1)}
+                  >
+                    {lang === 'zh'
+                      ? [
+                          '下一步：設定燈期與週期',
+                          '下一步：設定行車線幾何',
+                          '下一步：檢視結果與匯出',
+                        ][wizardStep]
+                      : [
+                          'Next: Stages & Cycle',
+                          'Next: Lanes & y-Balance',
+                          'Next: Results & Export',
+                        ][wizardStep]}
+                    <ArrowRight size={15} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleExportExcel}
+                  >
+                    <FileSpreadsheet size={15} />
+                    {t.exportExcel}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -520,6 +820,15 @@ export function App() {
                     result={result}
                     lang={lang}
                     isNewJunction={activeProject.meta.isNewJunction}
+                    flowMismatch={flowSync.hasFlowMismatch}
+                    yImbalance={flowSync.hasYImbalance}
+                    canAutoBalance={flowSync.canFixWithAutoBalance}
+                    onQuickBalance={handleQuickBalanceScenario}
+                    onJumpToStep3={() =>
+                      handleJumpToStep3(
+                        flowSync.missingCoverageArmIds[0] ?? flowSync.mismatchArms[0]?.armId,
+                      )
+                    }
                   />
                 </div>
               </div>
@@ -622,6 +931,12 @@ export function App() {
           {...dialogProps}
         />
       )}
+
+      <QuickStartGuideDialog
+        open={guideOpen}
+        lang={lang}
+        onClose={handleCloseGuide}
+      />
 
       <AboutDialog
         open={aboutOpen}

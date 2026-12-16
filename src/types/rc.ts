@@ -93,6 +93,8 @@ export interface TpdmAdvancedOptions {
   enableCustomPcuFactor: boolean;
   pcuFactor: number;
   akcelikFlowPeriodHr: number;
+  autoBalanceFlows?: boolean;
+  autoBalanceInteger?: boolean;
 }
 
 export interface ProjectMeta {

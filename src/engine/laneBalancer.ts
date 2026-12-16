@@ -1,7 +1,9 @@
 import type {
   ApproachArm,
+  ArmFlowBalance,
   LaneGroup,
   ScenarioData,
+  ScenarioResult,
   TurningType,
 } from '../types/rc';
 import { computeLaneSaturationFlow } from './rcCalculator';
@@ -255,6 +257,120 @@ export function autoBalanceAllArms(
   return {
     ...scenario,
     laneGroups: updatedLanes,
+  };
+}
+
+export function applyLiveAutoBalance(
+  scenario: ScenarioData,
+  targetArmIds?: string[],
+): ScenarioData {
+  if ((scenario.advancedOptions?.autoBalanceFlows ?? true) === false) {
+    return scenario;
+  }
+  const roundInt = scenario.advancedOptions?.autoBalanceInteger ?? true;
+  if (!targetArmIds || targetArmIds.length === 0) {
+    return autoBalanceAllArms(scenario, roundInt);
+  }
+  const targetSet = new Set(targetArmIds);
+  let updatedLanes = scenario.laneGroups.map((lg) => ({ ...lg }));
+  for (const arm of scenario.arms) {
+    if (!targetSet.has(arm.id)) continue;
+    updatedLanes = autoBalanceArmLanes(
+      arm,
+      updatedLanes,
+      scenario.cycleTimeSec,
+      scenario.advancedOptions,
+      roundInt,
+      scenario,
+    );
+  }
+  return {
+    ...scenario,
+    laneGroups: updatedLanes,
+  };
+}
+
+export interface FlowSyncSummary {
+  mismatchArms: ArmFlowBalance[];
+  imbalancedArms: ArmFlowBalance[];
+  missingCoverageArms: ArmFlowBalance[];
+  missingCoverageArmIds: string[];
+  canFixWithAutoBalance: boolean;
+  hasFlowMismatch: boolean;
+  hasYImbalance: boolean;
+  cycleMismatch: boolean;
+  hasAnyFlowIssue: boolean;
+}
+
+export function getScenarioFlowSyncSummary(
+  scenario: ScenarioData,
+  result: ScenarioResult,
+): FlowSyncSummary {
+  const mismatchArms: ArmFlowBalance[] = [];
+  const imbalancedArms: ArmFlowBalance[] = [];
+  const missingCoverageArms: ArmFlowBalance[] = [];
+
+  for (const ab of result.armBalances) {
+    const armLanes = scenario.laneGroups.filter((lg) => lg.armId === ab.armId);
+    const hasMismatch =
+      Math.abs(ab.assignedLeft - ab.demandLeft) > 0.5 ||
+      Math.abs(ab.assignedStraight - ab.demandStraight) > 0.5 ||
+      Math.abs(ab.assignedRight - ab.demandRight) > 0.5;
+
+    if (hasMismatch) {
+      mismatchArms.push(ab);
+
+      let missingCov = armLanes.length === 0;
+      if (!missingCov) {
+        for (const turn of ['L', 'S', 'R'] as TurningType[]) {
+          const demand =
+            turn === 'L' ? ab.demandLeft : turn === 'S' ? ab.demandStraight : ab.demandRight;
+          const lockedTotal = armLanes
+            .filter((l) => Boolean(l.flowLocked))
+            .reduce(
+              (sum, l) =>
+                sum +
+                Math.max(
+                  0,
+                  turn === 'L' ? l.flowLeft : turn === 'S' ? l.flowStraight : l.flowRight,
+                ),
+              0,
+            );
+          const hasUnlockedForTurn = armLanes.some(
+            (l) => !l.flowLocked && l.allowedTurns.includes(turn),
+          );
+          if (
+            (demand > 0.5 && !hasUnlockedForTurn && Math.abs(demand - lockedTotal) > 0.5) ||
+            lockedTotal > demand + 0.5
+          ) {
+            missingCov = true;
+            break;
+          }
+        }
+      }
+      if (missingCov) {
+        missingCoverageArms.push(ab);
+      }
+    } else if (!ab.balanced) {
+      imbalancedArms.push(ab);
+    }
+  }
+
+  const missingCoverageArmIds = missingCoverageArms.map((a) => a.armId);
+  const canFixWithAutoBalance =
+    mismatchArms.some((a) => !missingCoverageArmIds.includes(a.armId)) ||
+    imbalancedArms.length > 0;
+
+  return {
+    mismatchArms,
+    imbalancedArms,
+    missingCoverageArms,
+    missingCoverageArmIds,
+    canFixWithAutoBalance,
+    hasFlowMismatch: mismatchArms.length > 0,
+    hasYImbalance: imbalancedArms.length > 0,
+    cycleMismatch: scenario.cycleTimeSec > 0 && !result.cycleBalanced,
+    hasAnyFlowIssue: mismatchArms.length > 0 || imbalancedArms.length > 0,
   };
 }
 

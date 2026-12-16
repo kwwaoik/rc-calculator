@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createCswrSampleProject } from '../../data/presets';
-import { autoBalanceAllArms } from '../laneBalancer';
+import {
+  applyLiveAutoBalance,
+  autoBalanceAllArms,
+  getScenarioFlowSyncSummary,
+} from '../laneBalancer';
 import { calculateScenario } from '../rcCalculator';
 
 describe('Auto-Balance y Solver (Goal Seek replacement)', () => {
@@ -163,5 +167,123 @@ describe('Auto-Balance y Solver (Goal Seek replacement)', () => {
     expect(balancedOver.laneGroups.find((l) => l.id === 'lg-2-u1')!.flowStraight).toBe(0);
     expect(balancedOver.laneGroups.find((l) => l.id === 'lg-2-u2')!.flowStraight).toBe(0);
     expect(resOver.alerts.some((a) => a.code === 'ARM_FLOW_MISMATCH')).toBe(true);
+  });
+
+  it('applyLiveAutoBalance rebalances only target arm with integer rounding by default and skips when disabled', () => {
+    const am = project.scenarios[0];
+    // Increase Arm 1 straight movement (1b) from 1022 to 1200 and touch Arm 3 intentionally to confirm Arm 3 is untouched
+    const modified = {
+      ...am,
+      arms: am.arms.map((arm) =>
+        arm.id === 'arm1'
+          ? {
+              ...arm,
+              movements: arm.movements.map((m) => (m.id === '1b' ? { ...m, flowPcu: 1200 } : m)),
+            }
+          : arm,
+      ),
+      laneGroups: am.laneGroups.map((lg) =>
+        lg.armId === 'arm3' ? { ...lg, flowLeft: lg.flowLeft + 5 } : lg,
+      ),
+    };
+
+    const synced = applyLiveAutoBalance(modified, ['arm1']);
+    const arm1Lanes = synced.laneGroups.filter((lg) => lg.armId === 'arm1');
+    const sumArm1L = arm1Lanes.reduce((s, l) => s + l.flowLeft, 0);
+    const sumArm1S = arm1Lanes.reduce((s, l) => s + l.flowStraight, 0);
+    expect(sumArm1L).toBe(324);
+    expect(sumArm1S).toBe(1200);
+    arm1Lanes.forEach((l) => {
+      expect(Number.isInteger(l.flowLeft)).toBe(true);
+      expect(Number.isInteger(l.flowStraight)).toBe(true);
+    });
+    // Arm 3 should not be rebalanced when targetArmIds === ['arm1']
+    expect(synced.laneGroups.find((l) => l.id === am.laneGroups[4].id)!.flowLeft).toBe(
+      am.laneGroups[4].flowLeft + 5,
+    );
+
+    // When autoBalanceFlows is explicitly false, applyLiveAutoBalance is a pure no-op
+    const manualMode = {
+      ...modified,
+      advancedOptions: {
+        ...modified.advancedOptions,
+        autoBalanceFlows: false,
+      },
+    };
+    expect(applyLiveAutoBalance(manualMode, ['arm1'])).toBe(manualMode);
+  });
+
+  it('getScenarioFlowSyncSummary distinguishes healthy, fixable mismatch, missing coverage, and y imbalance', () => {
+    const am = project.scenarios[0];
+    const healthyRes = calculateScenario(am, project.meta);
+    const healthySync = getScenarioFlowSyncSummary(am, healthyRes);
+    expect(healthySync.hasAnyFlowIssue).toBe(false);
+    expect(healthySync.hasFlowMismatch).toBe(false);
+    expect(healthySync.hasYImbalance).toBe(false);
+
+    // 1. Fixable mismatch (demand updated in Arm 1, lane flows not yet balanced)
+    const mismatched = {
+      ...am,
+      arms: am.arms.map((arm) =>
+        arm.id === 'arm1'
+          ? {
+              ...arm,
+              movements: arm.movements.map((m) => (m.id === '1b' ? { ...m, flowPcu: 1300 } : m)),
+            }
+          : arm,
+      ),
+    };
+    const mismatchSync = getScenarioFlowSyncSummary(
+      mismatched,
+      calculateScenario(mismatched, project.meta),
+    );
+    expect(mismatchSync.hasFlowMismatch).toBe(true);
+    expect(mismatchSync.canFixWithAutoBalance).toBe(true);
+    expect(mismatchSync.missingCoverageArms).toHaveLength(0);
+
+    // 2. Missing turn coverage on Arm 2 (demand has Right turn, no lane allows R)
+    const missingTurn = {
+      ...am,
+      arms: am.arms.map((arm) =>
+        arm.id === 'arm2'
+          ? {
+              ...arm,
+              movements: [...arm.movements, { id: '2b', turn: 'R' as const, flowPcu: 150 }],
+            }
+          : arm,
+      ),
+    };
+    const missingSync = getScenarioFlowSyncSummary(
+      missingTurn,
+      calculateScenario(missingTurn, project.meta),
+    );
+    expect(missingSync.hasFlowMismatch).toBe(true);
+    expect(missingSync.missingCoverageArmIds).toContain('arm2');
+    expect(missingSync.canFixWithAutoBalance).toBe(false);
+
+    // 3. Matched total demand on Arm 1, but skewed between parallel unlocked lanes (ySpread > 0.015)
+    const arm1NonFlare = am.laneGroups.filter(
+      (lg) => lg.armId === 'arm1' && lg.flareLengthM <= 0 && lg.allowedTurns.includes('S'),
+    );
+    expect(arm1NonFlare).toHaveLength(2);
+    const skewedY = {
+      ...am,
+      laneGroups: am.laneGroups.map((lg) => {
+        if (lg.id === arm1NonFlare[0].id) {
+          return { ...lg, flowStraight: lg.flowStraight + 250 };
+        }
+        if (lg.id === arm1NonFlare[1].id) {
+          return { ...lg, flowStraight: lg.flowStraight - 250 };
+        }
+        return lg;
+      }),
+    };
+    const skewedSync = getScenarioFlowSyncSummary(
+      skewedY,
+      calculateScenario(skewedY, project.meta),
+    );
+    expect(skewedSync.hasFlowMismatch).toBe(false);
+    expect(skewedSync.hasYImbalance).toBe(true);
+    expect(skewedSync.canFixWithAutoBalance).toBe(true);
   });
 });

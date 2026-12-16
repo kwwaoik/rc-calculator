@@ -26,6 +26,8 @@ export function migrateAndNormalizeScenario(sc: ScenarioData): ScenarioData {
       enableCustomPcuFactor: Boolean(sc.advancedOptions?.enableCustomPcuFactor),
       pcuFactor: sc.advancedOptions?.pcuFactor || 1.2,
       akcelikFlowPeriodHr: sc.advancedOptions?.akcelikFlowPeriodHr || 0.5,
+      autoBalanceFlows: sc.advancedOptions?.autoBalanceFlows ?? true,
+      autoBalanceInteger: sc.advancedOptions?.autoBalanceInteger ?? true,
     },
   };
 }

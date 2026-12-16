@@ -1,13 +1,17 @@
-import { Lock, Plus, Scale, Trash2, Unlock } from 'lucide-react';
+import { Lock, Plus, Scale, Trash2, Unlock, Zap } from 'lucide-react';
 import { useState } from 'react';
-import { autoBalanceAllArms, autoBalanceArmLanes } from '../../engine/laneBalancer';
+import {
+  applyLiveAutoBalance,
+  autoBalanceAllArms,
+  autoBalanceArmLanes,
+  getScenarioFlowSyncSummary,
+} from '../../engine/laneBalancer';
 import { isStraightOnlyLane } from '../../engine/rcCalculator';
 import {
   getLaneStageConflict,
   getLaneStageDisplayLabel,
   getLaneStageIds,
 } from '../../engine/stageTiming';
-import { DICT } from '../../i18n/translations';
 import type {
   ApproachArm,
   LaneGroup,
@@ -37,15 +41,45 @@ export function Step3LaneGroups({
   onSelectArm,
   onUpdateScenario,
 }: Step3Props) {
-  const t = DICT[lang];
   const vehicleStages = scenario.stages.filter((s) => s.type === 'vehicle');
   const [armWidthDrafts, setArmWidthDrafts] = useState<Record<string, string>>({});
+  const autoBalanceOn = scenario.advancedOptions?.autoBalanceFlows ?? true;
+  const autoBalanceInt = scenario.advancedOptions?.autoBalanceInteger ?? true;
+  const flowSync = getScenarioFlowSyncSummary(scenario, result);
 
   const updateLane = (laneId: string, patch: Partial<LaneGroup>) => {
     onUpdateScenario((prev) => ({
       ...prev,
       laneGroups: prev.laneGroups.map((lg) => (lg.id === laneId ? { ...lg, ...patch } : lg)),
     }));
+  };
+
+  const updateLaneGeometry = (lane: LaneGroup, patch: Partial<LaneGroup>) => {
+    onUpdateScenario((prev) => {
+      const next: ScenarioData = {
+        ...prev,
+        laneGroups: prev.laneGroups.map((lg) => (lg.id === lane.id ? { ...lg, ...patch } : lg)),
+      };
+      return applyLiveAutoBalance(next, [lane.armId]);
+    });
+  };
+
+  const updateLaneFlow = (
+    lane: LaneGroup,
+    patch: Partial<Pick<LaneGroup, 'flowLeft' | 'flowStraight' | 'flowRight'>>,
+  ) => {
+    onUpdateScenario((prev) => {
+      const liveOn = prev.advancedOptions?.autoBalanceFlows ?? true;
+      const next: ScenarioData = {
+        ...prev,
+        laneGroups: prev.laneGroups.map((lg) =>
+          lg.id === lane.id
+            ? { ...lg, ...patch, ...(liveOn ? { flowLocked: true } : {}) }
+            : lg,
+        ),
+      };
+      return liveOn ? applyLiveAutoBalance(next, [lane.armId]) : next;
+    });
   };
 
   const toggleAllowedTurn = (arm: ApproachArm, lane: LaneGroup, turn: TurningType) => {
@@ -57,23 +91,26 @@ export function Step3LaneGroups({
     const next = validTurns.size > 0 ? rawNext.filter((t) => validTurns.has(t)) : rawNext;
     if (next.length === 0) return; // keep at least one turn
     const nextHasTurning = next.includes('L') || next.includes('R');
-    onUpdateScenario((prev) => ({
-      ...prev,
-      laneGroups: prev.laneGroups.map((lg) => {
-        if (lg.id !== lane.id) return lg;
-        const derivedStages = getLaneStageIds({ ...lg, allowedTurns: next }, prev);
-        return {
-          ...lg,
-          allowedTurns: next,
-          turningRadiusM: nextHasTurning ? (lg.turningRadiusM >= 3 ? lg.turningRadiusM : 15) : 0,
-          flowLeft: next.includes('L') ? lg.flowLeft : 0,
-          flowStraight: next.includes('S') ? lg.flowStraight : 0,
-          flowRight: next.includes('R') ? lg.flowRight : 0,
-          stageId: derivedStages[0] ?? lg.stageId,
-          stageIds: derivedStages.length > 0 ? derivedStages : lg.stageIds,
-        };
-      }),
-    }));
+    onUpdateScenario((prev) => {
+      const updated: ScenarioData = {
+        ...prev,
+        laneGroups: prev.laneGroups.map((lg) => {
+          if (lg.id !== lane.id) return lg;
+          const derivedStages = getLaneStageIds({ ...lg, allowedTurns: next }, prev);
+          return {
+            ...lg,
+            allowedTurns: next,
+            turningRadiusM: nextHasTurning ? (lg.turningRadiusM >= 3 ? lg.turningRadiusM : 15) : 0,
+            flowLeft: next.includes('L') ? lg.flowLeft : 0,
+            flowStraight: next.includes('S') ? lg.flowStraight : 0,
+            flowRight: next.includes('R') ? lg.flowRight : 0,
+            stageId: derivedStages[0] ?? lg.stageId,
+            stageIds: derivedStages.length > 0 ? derivedStages : lg.stageIds,
+          };
+        }),
+      };
+      return applyLiveAutoBalance(updated, [arm.id]);
+    });
   };
 
   const addLaneGroup = (armId: string) => {
@@ -109,17 +146,57 @@ export function Step3LaneGroups({
       flowRight: 0,
       greenOffsetSec: 0,
     };
-    onUpdateScenario((prev) => ({
-      ...prev,
-      laneGroups: [...prev.laneGroups, newLane],
-    }));
+    onUpdateScenario((prev) =>
+      applyLiveAutoBalance(
+        {
+          ...prev,
+          laneGroups: [...prev.laneGroups, newLane],
+        },
+        [armId],
+      ),
+    );
   };
 
-  const removeLane = (laneId: string) => {
-    onUpdateScenario((prev) => ({
-      ...prev,
-      laneGroups: prev.laneGroups.filter((l) => l.id !== laneId),
-    }));
+  const removeLane = (laneId: string, armId: string) => {
+    onUpdateScenario((prev) =>
+      applyLiveAutoBalance(
+        {
+          ...prev,
+          laneGroups: prev.laneGroups.filter((l) => l.id !== laneId),
+        },
+        [armId],
+      ),
+    );
+  };
+
+  const toggleLiveAutoBalance = () => {
+    onUpdateScenario((prev) => {
+      const nextOn = !(prev.advancedOptions?.autoBalanceFlows ?? true);
+      const roundInt = prev.advancedOptions?.autoBalanceInteger ?? true;
+      const updated: ScenarioData = {
+        ...prev,
+        advancedOptions: {
+          ...prev.advancedOptions,
+          autoBalanceFlows: nextOn,
+        },
+      };
+      return nextOn ? autoBalanceAllArms(updated, roundInt) : updated;
+    });
+  };
+
+  const toggleAutoBalanceInteger = () => {
+    onUpdateScenario((prev) => {
+      const nextInt = !(prev.advancedOptions?.autoBalanceInteger ?? true);
+      const liveOn = prev.advancedOptions?.autoBalanceFlows ?? true;
+      const updated: ScenarioData = {
+        ...prev,
+        advancedOptions: {
+          ...prev.advancedOptions,
+          autoBalanceInteger: nextInt,
+        },
+      };
+      return liveOn ? autoBalanceAllArms(updated, nextInt) : updated;
+    });
   };
 
   return (
@@ -134,26 +211,69 @@ export function Step3LaneGroups({
                 : '3. Lane Groups Geometry & Auto-Balance y'}
             </h2>
             <p className="card-subtitle">
-              {lang === 'zh'
-                ? '設定各車道組的闊度、線數、轉彎半徑及儲車線長度，點擊「一鍵自動平衡 y 值」即可自動均分並列共用車道流量'
-                : 'Configure lane width, lanes, radius, and flare storage, then run Auto-Balance y to distribute flows across shared lanes'}
+              {autoBalanceOn
+                ? lang === 'zh'
+                  ? '已啟用即時自動平衡：修改步驟 1 車流或步驟 3 幾何會自動均分未鎖定車道；直接改單線車流將自動為該線鎖定 🔒'
+                  : 'Live Auto-Balance is ON: geometry/demand edits auto-balance unlocked lanes; typing a lane flow auto-locks 🔒 that lane'
+                : lang === 'zh'
+                  ? '目前為手動分配模式：請調整車道流量或點擊右側「立即重新平衡」使分配總和與需求一致'
+                  : 'Manual Flow Mode active: adjust lane flows directly or click Re-Balance Now when ready'}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={() => onUpdateScenario((prev) => autoBalanceAllArms(prev, false))}
+              className="btn btn-sm"
+              aria-pressed={autoBalanceOn}
+              style={{
+                background: autoBalanceOn ? 'var(--sig-green-bg)' : 'var(--sig-amber-bg)',
+                borderColor: autoBalanceOn ? 'var(--sig-green-border)' : 'var(--sig-amber-border)',
+                color: autoBalanceOn ? 'var(--sig-green)' : 'var(--sig-amber)',
+                fontWeight: 700,
+              }}
+              onClick={toggleLiveAutoBalance}
             >
-              <Scale size={15} />
-              {t.autoBalanceY}
+              <Zap size={13} />
+              {autoBalanceOn
+                ? lang === 'zh'
+                  ? '即時自動平衡 y 值：已開啟'
+                  : 'Live Auto-Balance y: ON'
+                : lang === 'zh'
+                  ? '手動分配模式（已暫停自動）'
+                  : 'Manual Flow Mode (Auto OFF)'}
             </button>
             <button
               type="button"
-              className="btn"
-              onClick={() => onUpdateScenario((prev) => autoBalanceAllArms(prev, true))}
+              className="btn btn-sm"
+              aria-pressed={autoBalanceInt}
+              style={{
+                background: autoBalanceInt ? '#eff6ff' : undefined,
+                borderColor: autoBalanceInt ? '#93c5fd' : undefined,
+                color: autoBalanceInt ? '#1d4ed8' : undefined,
+                fontWeight: autoBalanceInt ? 600 : 500,
+              }}
+              title={
+                lang === 'zh'
+                  ? '切換平衡結果使用整數車流 (pcu/h) 或精確小數'
+                  : 'Switch between integer vehicle flows and exact decimals'
+              }
+              onClick={toggleAutoBalanceInteger}
             >
-              {t.autoBalanceInteger}
+              {autoBalanceInt
+                ? lang === 'zh'
+                  ? '✓ 整數流量'
+                  : '✓ Integer Flows'
+                : lang === 'zh'
+                  ? '精確小數'
+                  : 'Exact Decimals'}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${!autoBalanceOn || flowSync.canFixWithAutoBalance ? 'btn-primary' : ''}`}
+              onClick={() => onUpdateScenario((prev) => autoBalanceAllArms(prev, autoBalanceInt))}
+            >
+              <Scale size={14} />
+              {lang === 'zh' ? '立即重新平衡' : 'Re-Balance Now'}
             </button>
           </div>
         </div>
@@ -209,12 +329,17 @@ export function Step3LaneGroups({
         const applyArmTotalWidth = () => {
           if (!canApplyArmWidth) return;
           const perLane = Number(previewPerLane.toFixed(3));
-          onUpdateScenario((prev) => ({
-            ...prev,
-            laneGroups: prev.laneGroups.map((l) =>
-              l.armId === arm.id ? { ...l, laneWidthM: perLane } : l,
+          onUpdateScenario((prev) =>
+            applyLiveAutoBalance(
+              {
+                ...prev,
+                laneGroups: prev.laneGroups.map((l) =>
+                  l.armId === arm.id ? { ...l, laneWidthM: perLane } : l,
+                ),
+              },
+              [arm.id],
             ),
-          }));
+          );
           setArmWidthDrafts((prev) => {
             const next = { ...prev };
             delete next[arm.id];
@@ -277,7 +402,7 @@ export function Step3LaneGroups({
                         prev.laneGroups,
                         prev.cycleTimeSec,
                         prev.advancedOptions,
-                        false,
+                        autoBalanceInt,
                         prev,
                       ),
                     }))
@@ -574,7 +699,11 @@ export function Step3LaneGroups({
                                 ? '鎖定此車道車流：執行「自動平衡 y 值」時保留其固定車數（仍可手動修改，適用於雙白線分隔車道）'
                                 : 'Lock lane flow during Auto-Balance y (manual edits remain allowed; ideal for segregated lanes)'
                             }
-                            onClick={() => updateLane(lg.id, { flowLocked: !isFlowLocked })}
+                            onClick={() =>
+                              isFlowLocked
+                                ? updateLaneGeometry(lg, { flowLocked: false })
+                                : updateLane(lg.id, { flowLocked: true })
+                            }
                           >
                             {isFlowLocked ? <Lock size={12} /> : <Unlock size={12} />}
                             {isFlowLocked
@@ -589,7 +718,7 @@ export function Step3LaneGroups({
                             <button
                               type="button"
                               className="btn btn-sm btn-danger-ghost"
-                              onClick={() => removeLane(lg.id)}
+                              onClick={() => removeLane(lg.id, lg.armId)}
                               aria-label="Remove lane group"
                             >
                               <Trash2 size={13} />
@@ -618,7 +747,7 @@ export function Step3LaneGroups({
                             formatDecimals={3}
                             className="input input-sm input-num"
                             value={lg.laneWidthM}
-                            onValueChange={(v) => updateLane(lg.id, { laneWidthM: v })}
+                            onValueChange={(v) => updateLaneGeometry(lg, { laneWidthM: v })}
                           />
                         </label>
 
@@ -631,7 +760,7 @@ export function Step3LaneGroups({
                             fallback={1}
                             className="input input-sm input-num"
                             value={lg.numLanes}
-                            onValueChange={(v) => updateLane(lg.id, { numLanes: v })}
+                            onValueChange={(v) => updateLaneGeometry(lg, { numLanes: v })}
                           />
                         </label>
 
@@ -665,7 +794,7 @@ export function Step3LaneGroups({
                               fallback={15}
                               className="input input-sm input-num"
                               value={lg.turningRadiusM}
-                              onValueChange={(v) => updateLane(lg.id, { turningRadiusM: v })}
+                              onValueChange={(v) => updateLaneGeometry(lg, { turningRadiusM: v })}
                             />
                           )}
                         </label>
@@ -679,7 +808,7 @@ export function Step3LaneGroups({
                             className="select input-sm"
                             value={lg.nearside}
                             onChange={(e) =>
-                              updateLane(lg.id, { nearside: e.target.value as NearsideType })
+                              updateLaneGeometry(lg, { nearside: e.target.value as NearsideType })
                             }
                           >
                             <option value="none">{lang === 'zh' ? '無' : 'None'}</option>
@@ -697,7 +826,7 @@ export function Step3LaneGroups({
                             className="select input-sm"
                             value={lg.opposing ? 'O' : ''}
                             onChange={(e) =>
-                              updateLane(lg.id, { opposing: e.target.value === 'O' })
+                              updateLaneGeometry(lg, { opposing: e.target.value === 'O' })
                             }
                           >
                             <option value="">{lang === 'zh' ? '無' : 'No'}</option>
@@ -715,7 +844,7 @@ export function Step3LaneGroups({
                             fallback={0}
                             className="input input-sm input-num"
                             value={lg.flareLengthM}
-                            onValueChange={(v) => updateLane(lg.id, { flareLengthM: v })}
+                            onValueChange={(v) => updateLaneGeometry(lg, { flareLengthM: v })}
                           />
                         </label>
 
@@ -729,7 +858,7 @@ export function Step3LaneGroups({
                             fallback={0}
                             className="input input-sm input-num"
                             value={lg.shareEffectPcu}
-                            onValueChange={(v) => updateLane(lg.id, { shareEffectPcu: v })}
+                            onValueChange={(v) => updateLaneGeometry(lg, { shareEffectPcu: v })}
                           />
                         </label>
 
@@ -744,16 +873,41 @@ export function Step3LaneGroups({
                               fallback={0}
                               className="input input-sm input-num"
                               value={lg.uphillGradientPct}
-                              onValueChange={(v) => updateLane(lg.id, { uphillGradientPct: v })}
+                              onValueChange={(v) => updateLaneGeometry(lg, { uphillGradientPct: v })}
                             />
                           </label>
                         )}
 
                         {showL && (
-                          <label className="field">
+                          <label
+                            className="field"
+                            title={
+                              autoBalanceOn && !isFlowLocked
+                                ? lang === 'zh'
+                                  ? '目前由系統自動平衡分配；直接修改數字將自動為此車道鎖定 🔒'
+                                  : 'Auto-balanced; typing a value here auto-locks 🔒 this lane'
+                                : undefined
+                            }
+                          >
                             <span className="field-label">
                               {lang === 'zh' ? '左轉 L' : 'Flow L'}
-                              {isFlowLocked && <Lock size={11} style={{ marginLeft: 3, color: '#1d4ed8' }} />}
+                              {isFlowLocked ? (
+                                <Lock size={11} style={{ marginLeft: 3, color: '#1d4ed8' }} />
+                              ) : autoBalanceOn ? (
+                                <span
+                                  style={{
+                                    fontSize: 9.5,
+                                    color: 'var(--sig-green)',
+                                    background: 'var(--sig-green-bg)',
+                                    border: '1px solid var(--sig-green-border)',
+                                    borderRadius: 4,
+                                    padding: '0 4px',
+                                    marginLeft: 2,
+                                  }}
+                                >
+                                  {lang === 'zh' ? '自動' : 'Auto'}
+                                </span>
+                              ) : null}
                             </span>
                             <NumericInput
                               min={0}
@@ -762,16 +916,41 @@ export function Step3LaneGroups({
                               className="input input-sm input-num"
                               style={lockedFlowInputStyle}
                               value={lg.flowLeft}
-                              onValueChange={(v) => updateLane(lg.id, { flowLeft: v })}
+                              onValueChange={(v) => updateLaneFlow(lg, { flowLeft: v })}
                             />
                           </label>
                         )}
 
                         {showS && (
-                          <label className="field">
+                          <label
+                            className="field"
+                            title={
+                              autoBalanceOn && !isFlowLocked
+                                ? lang === 'zh'
+                                  ? '目前由系統自動平衡分配；直接修改數字將自動為此車道鎖定 🔒'
+                                  : 'Auto-balanced; typing a value here auto-locks 🔒 this lane'
+                                : undefined
+                            }
+                          >
                             <span className="field-label">
                               {lang === 'zh' ? '直行 S' : 'Flow S'}
-                              {isFlowLocked && <Lock size={11} style={{ marginLeft: 3, color: '#1d4ed8' }} />}
+                              {isFlowLocked ? (
+                                <Lock size={11} style={{ marginLeft: 3, color: '#1d4ed8' }} />
+                              ) : autoBalanceOn ? (
+                                <span
+                                  style={{
+                                    fontSize: 9.5,
+                                    color: 'var(--sig-green)',
+                                    background: 'var(--sig-green-bg)',
+                                    border: '1px solid var(--sig-green-border)',
+                                    borderRadius: 4,
+                                    padding: '0 4px',
+                                    marginLeft: 2,
+                                  }}
+                                >
+                                  {lang === 'zh' ? '自動' : 'Auto'}
+                                </span>
+                              ) : null}
                             </span>
                             <NumericInput
                               min={0}
@@ -780,16 +959,41 @@ export function Step3LaneGroups({
                               className="input input-sm input-num"
                               style={lockedFlowInputStyle}
                               value={lg.flowStraight}
-                              onValueChange={(v) => updateLane(lg.id, { flowStraight: v })}
+                              onValueChange={(v) => updateLaneFlow(lg, { flowStraight: v })}
                             />
                           </label>
                         )}
 
                         {showR && (
-                          <label className="field">
+                          <label
+                            className="field"
+                            title={
+                              autoBalanceOn && !isFlowLocked
+                                ? lang === 'zh'
+                                  ? '目前由系統自動平衡分配；直接修改數字將自動為此車道鎖定 🔒'
+                                  : 'Auto-balanced; typing a value here auto-locks 🔒 this lane'
+                                : undefined
+                            }
+                          >
                             <span className="field-label">
                               {lang === 'zh' ? '右轉 R' : 'Flow R'}
-                              {isFlowLocked && <Lock size={11} style={{ marginLeft: 3, color: '#1d4ed8' }} />}
+                              {isFlowLocked ? (
+                                <Lock size={11} style={{ marginLeft: 3, color: '#1d4ed8' }} />
+                              ) : autoBalanceOn ? (
+                                <span
+                                  style={{
+                                    fontSize: 9.5,
+                                    color: 'var(--sig-green)',
+                                    background: 'var(--sig-green-bg)',
+                                    border: '1px solid var(--sig-green-border)',
+                                    borderRadius: 4,
+                                    padding: '0 4px',
+                                    marginLeft: 2,
+                                  }}
+                                >
+                                  {lang === 'zh' ? '自動' : 'Auto'}
+                                </span>
+                              ) : null}
                             </span>
                             <NumericInput
                               min={0}
@@ -798,7 +1002,7 @@ export function Step3LaneGroups({
                               className="input input-sm input-num"
                               style={lockedFlowInputStyle}
                               value={lg.flowRight}
-                              onValueChange={(v) => updateLane(lg.id, { flowRight: v })}
+                              onValueChange={(v) => updateLaneFlow(lg, { flowRight: v })}
                             />
                           </label>
                         )}

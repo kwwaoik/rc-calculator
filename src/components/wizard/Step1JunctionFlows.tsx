@@ -1,8 +1,10 @@
 import { Plus, Trash2 } from 'lucide-react';
+import { applyLiveAutoBalance } from '../../engine/laneBalancer';
 import { syncArmLanesWithMovements } from '../../engine/stageTiming';
 import type {
   ApproachArm,
   CompassDir,
+  LaneGroup,
   Language,
   MovementDemand,
   ProjectMeta,
@@ -47,10 +49,35 @@ export function Step1JunctionFlows({
         { id: `${nextIdx}b`, turn: 'S', flowPcu: 350 },
       ],
     };
-    onUpdateScenario((prev) => ({
-      ...prev,
-      arms: [...prev.arms, newArm],
-    }));
+    onUpdateScenario((prev) => {
+      const firstVehStageId =
+        prev.stages.find((s) => s.type === 'vehicle')?.id ?? prev.stages[0]?.id ?? 'A';
+      const defaultLane: LaneGroup = {
+        id: `lg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        armId,
+        label: `${nextIdx}a${nextIdx}b`,
+        stageId: firstVehStageId,
+        stageIds: [firstVehStageId],
+        laneWidthM: 3.2,
+        numLanes: 1,
+        turningRadiusM: 15,
+        opposing: false,
+        nearside: 'none',
+        uphillGradientPct: 0,
+        flareLengthM: 0,
+        shareEffectPcu: 0,
+        allowedTurns: ['L', 'S'],
+        flowLeft: 120,
+        flowStraight: 350,
+        flowRight: 0,
+        greenOffsetSec: 0,
+      };
+      return {
+        ...prev,
+        arms: [...prev.arms, newArm],
+        laneGroups: [...prev.laneGroups, defaultLane],
+      };
+    });
     onSelectArm(armId);
   };
 
@@ -88,19 +115,23 @@ export function Step1JunctionFlows({
   };
 
   const addMovement = (armId: string) => {
-    onUpdateScenario((prev) => ({
-      ...prev,
-      arms: prev.arms.map((a) => {
-        if (a.id !== armId) return a;
-        const used = new Set(a.movements.map((m) => m.turn));
-        const nextTurn: TurningType = (['L', 'S', 'R'] as TurningType[]).find((t) => !used.has(t)) ?? 'S';
-        const suffix = String.fromCharCode(97 + a.movements.length);
-        return {
-          ...a,
-          movements: [...a.movements, { id: `${a.shortCode}${suffix}`, turn: nextTurn, flowPcu: 100 }],
-        };
-      }),
-    }));
+    onUpdateScenario((prev) => {
+      const next: ScenarioData = {
+        ...prev,
+        arms: prev.arms.map((a) => {
+          if (a.id !== armId) return a;
+          const used = new Set(a.movements.map((m) => m.turn));
+          const nextTurn: TurningType =
+            (['L', 'S', 'R'] as TurningType[]).find((t) => !used.has(t)) ?? 'S';
+          const suffix = String.fromCharCode(97 + a.movements.length);
+          return {
+            ...a,
+            movements: [...a.movements, { id: `${a.shortCode}${suffix}`, turn: nextTurn, flowPcu: 100 }],
+          };
+        }),
+      };
+      return applyLiveAutoBalance(next, [armId]);
+    });
   };
 
   const updateMovement = (armId: string, mvIdx: number, patch: Partial<MovementDemand>) => {
@@ -131,7 +162,10 @@ export function Step1JunctionFlows({
         }),
         diagramLayout: nextDiagramLayout,
       };
-      return patch.turn !== undefined ? syncArmLanesWithMovements(next, armId) : next;
+      const synced = patch.turn !== undefined ? syncArmLanesWithMovements(next, armId) : next;
+      return patch.flowPcu !== undefined || patch.turn !== undefined
+        ? applyLiveAutoBalance(synced, [armId])
+        : synced;
     });
   };
 
@@ -161,7 +195,7 @@ export function Step1JunctionFlows({
         }),
         diagramLayout: nextDiagramLayout,
       };
-      return syncArmLanesWithMovements(next, armId);
+      return applyLiveAutoBalance(syncArmLanesWithMovements(next, armId), [armId]);
     });
   };
 
@@ -260,8 +294,8 @@ export function Step1JunctionFlows({
             </h2>
             <p className="card-subtitle">
               {lang === 'zh'
-                ? '輸入路口每個方向的左轉 (L)、直行 (S)、右轉 (R) 總車流（已換算為 pcu/h）'
-                : 'Enter Left (L), Straight (S), and Right (R) traffic demands in pcu/h for each arm'}
+                ? '輸入路口每個方向的左轉 (L)、直行 (S)、右轉 (R) 總車流（已換算為 pcu/h）；修改後系統會自動同步至車道與右側 R.C. 結果'
+                : 'Enter Left (L), Straight (S), and Right (R) traffic demands in pcu/h; edits auto-sync into lanes and live R.C.'}
             </p>
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={addArm}>

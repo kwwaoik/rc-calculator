@@ -76,6 +76,8 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
     const migratedCustom = loaded.projects.find((p) => p.id === 'proj-user-custom-1')!;
     expect(migratedCustom.meta.jcnName).toBe('User Custom Junction');
     expect(migratedCustom.scenarios[0].advancedOptions.enableDetailedPedPhases).toBe(false);
+    expect(migratedCustom.scenarios[0].advancedOptions.autoBalanceFlows).toBe(true);
+    expect(migratedCustom.scenarios[0].advancedOptions.autoBalanceInteger).toBe(true);
 
     // Persisted immediately to v5
     expect(mockStorage.getItem('hk-rc-calculator:projects:v5')).toBeTruthy();
@@ -84,14 +86,18 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
     );
   });
 
-  it('preserves enforceMinStageGreens and minVehicleActualGreenSec across normalization and JSON import', () => {
-    const sc = createBlankScenario('Gmin Check');
+  it('preserves enforceMinStageGreens, minVehicleActualGreenSec, autoBalanceFlows, and autoBalanceInteger across normalization and JSON import', () => {
+    const sc = createBlankScenario('Gmin & AutoBalance Check');
     sc.advancedOptions.enforceMinStageGreens = false;
     sc.advancedOptions.minVehicleActualGreenSec = 7;
+    sc.advancedOptions.autoBalanceFlows = false;
+    sc.advancedOptions.autoBalanceInteger = false;
 
     const normalized = migrateAndNormalizeScenario(sc);
     expect(normalized.advancedOptions.enforceMinStageGreens).toBe(false);
     expect(normalized.advancedOptions.minVehicleActualGreenSec).toBe(7);
+    expect(normalized.advancedOptions.autoBalanceFlows).toBe(false);
+    expect(normalized.advancedOptions.autoBalanceInteger).toBe(false);
 
     const proj: RcProject = {
       id: 'proj-gmin-test',
@@ -109,5 +115,7 @@ describe('Project Storage Legacy Migration (:v4 -> :v5)', () => {
     const imported = parseImportedProjectJson(JSON.stringify(proj));
     expect(imported.scenarios[0].advancedOptions.enforceMinStageGreens).toBe(false);
     expect(imported.scenarios[0].advancedOptions.minVehicleActualGreenSec).toBe(7);
+    expect(imported.scenarios[0].advancedOptions.autoBalanceFlows).toBe(false);
+    expect(imported.scenarios[0].advancedOptions.autoBalanceInteger).toBe(false);
   });
 });

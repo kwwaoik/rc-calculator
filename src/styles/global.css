@@ -297,8 +297,41 @@ textarea {
   gap: 14px;
 }
 
+.kpi-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-kpi-wrap,
 .mobile-kpi-strip {
   display: none;
+}
+
+.guardrail-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  line-height: 1.45;
+  box-shadow: var(--shadow-sm);
+}
+
+.guardrail-banner.error {
+  background: var(--sig-red-bg);
+  border: 1px solid var(--sig-red-border);
+  color: var(--sig-red);
+}
+
+.guardrail-banner.warning {
+  background: var(--sig-amber-bg);
+  border: 1px solid var(--sig-amber-border);
+  color: var(--sig-amber);
 }
 
 /* Cards */
@@ -348,6 +381,7 @@ textarea {
 }
 
 .step-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -383,6 +417,40 @@ textarea {
 .step-title {
   font-size: 13px;
   font-weight: 700;
+  padding-right: 22px;
+}
+
+.step-status-pill {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.step-status-pill.ok {
+  background: var(--sig-green-bg);
+  color: var(--sig-green);
+  border: 1px solid var(--sig-green-border);
+}
+
+.step-status-pill.warn {
+  background: var(--sig-amber-bg);
+  color: var(--sig-amber);
+  border: 1px solid var(--sig-amber-border);
+}
+
+.step-status-pill.error {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #b91c1c;
 }
 
 .step-desc {
@@ -1114,6 +1182,12 @@ textarea {
 
   .wizard-sidebar {
     position: static;
+  }
+
+  .mobile-kpi-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   .mobile-kpi-strip {

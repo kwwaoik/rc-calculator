@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Plus, Sliders, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { applyLiveAutoBalance } from '../../engine/laneBalancer';
 import {
   HK_BASE_INTERGREEN_SEC,
   patchStageTimingParts,
@@ -263,10 +264,12 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
               value={scenario.cycleTimeSec > 0 ? scenario.cycleTimeSec : ''}
               onChange={(e) => {
                 const parsed = parseInt(e.target.value, 10);
-                onUpdateScenario((prev) => ({
-                  ...prev,
-                  cycleTimeSec: Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(240, parsed)),
-                }));
+                onUpdateScenario((prev) =>
+                  applyLiveAutoBalance({
+                    ...prev,
+                    cycleTimeSec: Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(240, parsed)),
+                  }),
+                );
               }}
             />
             <span style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>sec</span>
@@ -279,12 +282,15 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
             max={160}
             step={1}
             value={Math.min(160, Math.max(45, scenario.cycleTimeSec))}
-            onChange={(e) =>
-              onUpdateScenario((prev) => ({
-                ...prev,
-                cycleTimeSec: parseInt(e.target.value, 10),
-              }))
-            }
+            onChange={(e) => {
+              const nextC = parseInt(e.target.value, 10);
+              onUpdateScenario((prev) =>
+                applyLiveAutoBalance({
+                  ...prev,
+                  cycleTimeSec: nextC,
+                }),
+              );
+            }}
             style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
           />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
@@ -306,7 +312,7 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                   className="btn btn-sm"
                   onClick={() =>
                     rounded !== null &&
-                    onUpdateScenario((prev) => ({ ...prev, cycleTimeSec: rounded }))
+                    onUpdateScenario((prev) => applyLiveAutoBalance({ ...prev, cycleTimeSec: rounded }))
                   }
                 >
                   {pill.label}:{' '}
@@ -904,7 +910,7 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                   ecoSec: firstResolved.ecoSec,
                                 });
                               });
-                              return next;
+                              return applyLiveAutoBalance(next, [arm.id]);
                             });
                           }}
                         >
@@ -984,9 +990,12 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                                   : [...resolved.stageIds, st.id];
                                                 if (nextSet.length === 0) return;
                                                 onUpdateScenario((prev) =>
-                                                  updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
-                                                    stageIds: nextSet,
-                                                  }),
+                                                  applyLiveAutoBalance(
+                                                    updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
+                                                      stageIds: nextSet,
+                                                    }),
+                                                    [arm.id],
+                                                  ),
                                                 );
                                               }}
                                             >
@@ -1406,10 +1415,12 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                 type="checkbox"
                 checked={opts.enableGradient}
                 onChange={(e) =>
-                  onUpdateScenario((prev) => ({
-                    ...prev,
-                    advancedOptions: { ...prev.advancedOptions, enableGradient: e.target.checked },
-                  }))
+                  onUpdateScenario((prev) =>
+                    applyLiveAutoBalance({
+                      ...prev,
+                      advancedOptions: { ...prev.advancedOptions, enableGradient: e.target.checked },
+                    }),
+                  )
                 }
               />
               <span className="switch-slider" />
@@ -1839,13 +1850,15 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                   style={{ width: 72 }}
                   value={opts.pcuFactor}
                   onValueChange={(v) =>
-                    onUpdateScenario((prev) => ({
-                      ...prev,
-                      advancedOptions: {
-                        ...prev.advancedOptions,
-                        pcuFactor: v,
-                      },
-                    }))
+                    onUpdateScenario((prev) =>
+                      applyLiveAutoBalance({
+                        ...prev,
+                        advancedOptions: {
+                          ...prev.advancedOptions,
+                          pcuFactor: v,
+                        },
+                      }),
+                    )
                   }
                 />
               )}
@@ -1854,13 +1867,15 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                   type="checkbox"
                   checked={opts.enableCustomPcuFactor}
                   onChange={(e) =>
-                    onUpdateScenario((prev) => ({
-                      ...prev,
-                      advancedOptions: {
-                        ...prev.advancedOptions,
-                        enableCustomPcuFactor: e.target.checked,
-                      },
-                    }))
+                    onUpdateScenario((prev) =>
+                      applyLiveAutoBalance({
+                        ...prev,
+                        advancedOptions: {
+                          ...prev.advancedOptions,
+                          enableCustomPcuFactor: e.target.checked,
+                        },
+                      }),
+                    )
                   }
                 />
                 <span className="switch-slider" />
