@@ -3,7 +3,7 @@
 A browser-based Traffic Signal Reserve Capacity (`R.C.(C)` / `R.C.ult`), Saturation Flow, Delay, Queue Length, and Cycle Time Diagram calculator aligned with **TPDM Volume 4 (Road Traffic Signals)**. All calculations, diagram exports, and project storage run 100% locally in your browser with zero backend dependencies.
 
 - **Live Web App:** https://kwwaoik.github.io/rc-calculator/
-- **Version:** `v0.3.1` (`2026-12-18`) · Created by Gemini
+- **Version:** `v0.3.2` (`2026-12-18`) · Created by Gemini
 
 ## Key Features
 

@@ -359,4 +359,39 @@ describe('quickJunctionBuilder engine', () => {
     const seededPeds = seedDetailedPedCrossings(qDraft, 'en');
     expect(seededPeds.every((p) => p.startDelaySec === 0 && p.endDelaySec === 0)).toBe(true);
   });
+
+  it('allocates distinct SG# codes without duplicates when toggling off W/E and enabling N/NW/SE', () => {
+    let draft = createQuickDraftFromPreset('t-2veh', 'en');
+    // Initially W=1, E=2, S=3
+    draft = syncQuickDraftState({
+      ...draft,
+      arms: draft.arms.map((a) => {
+        if (a.direction === 'W' || a.direction === 'E') return { ...a, enabled: false };
+        if (a.direction === 'N' || a.direction === 'NW' || a.direction === 'SE') {
+          return {
+            ...a,
+            enabled: true,
+            lanes:
+              a.lanes.length > 0
+                ? a.lanes
+                : [{ id: `l-${a.direction}`, allowedTurns: ['L', 'S', 'R'], numLanes: 1, laneWidthM: 3.0, nearside: 'N' }],
+          };
+        }
+        return a;
+      }),
+    });
+
+    const enabledIds = new Set(draft.arms.filter((a) => a.enabled).map((a) => a.id));
+    expect(enabledIds.size).toBe(4);
+    const sgByArm = new Map<string, string>();
+    for (const mv of draft.movements) {
+      if (enabledIds.has(mv.armId)) {
+        sgByArm.set(mv.armId, mv.sgCode);
+      }
+    }
+    expect(sgByArm.size).toBe(4);
+    // S kept '3'; N, NW, SE got unique '1', '2', '4' (zero duplicate '3')
+    expect(sgByArm.get('arm-s')).toBe('3');
+    expect(new Set(sgByArm.values()).size).toBe(4);
+  });
 });

@@ -374,15 +374,36 @@ export function syncQuickDraftState(draft: QuickJunctionDraft): QuickJunctionDra
   const enabledArms = draft.arms.filter((a) => a.enabled);
   const nextMovements: QuickMovementDraft[] = [];
 
-  enabledArms.forEach((arm, armIdx) => {
+  const usedSgCodes = new Set<string>();
+  const survivingByArm = new Map<string, QuickMovementDraft[]>();
+  for (const arm of enabledArms) {
     const turns = deriveArmTurns(arm);
-    const defaultSg = String(armIdx + 1);
     const survivingOnArm = turns
       .map((t) => existingByKey.get(`${arm.id}::${t}`))
       .filter((x): x is QuickMovementDraft => Boolean(x));
+    survivingByArm.set(arm.id, survivingOnArm);
+    if (survivingOnArm.length > 0 && survivingOnArm[0].sgCode.trim()) {
+      usedSgCodes.add(survivingOnArm[0].sgCode.trim());
+    }
+  }
+
+  const allocateNextFreeSg = (): string => {
+    let n = 1;
+    while (usedSgCodes.has(String(n))) n += 1;
+    const code = String(n);
+    usedSgCodes.add(code);
+    return code;
+  };
+
+  enabledArms.forEach((arm) => {
+    const turns = deriveArmTurns(arm);
+    const survivingOnArm = survivingByArm.get(arm.id) ?? [];
     const armFallbackStages = survivingOnArm[0]?.stageIds.filter((id) => vehStageSet.has(id)) ?? [];
     const fallbackStageIds = armFallbackStages.length > 0 ? armFallbackStages : [firstVehId];
-    const armFallbackSg = survivingOnArm[0]?.sgCode || defaultSg;
+    const armFallbackSg =
+      survivingOnArm.length > 0 && survivingOnArm[0].sgCode.trim()
+        ? survivingOnArm[0].sgCode.trim()
+        : allocateNextFreeSg();
 
     for (const turn of turns) {
       const prev = existingByKey.get(`${arm.id}::${turn}`);

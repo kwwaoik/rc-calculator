@@ -6,7 +6,12 @@ import {
 } from '../../engine/stageTiming';
 import type { CompassDir, Language, ScenarioData, ScenarioResult, TurningType } from '../../types/rc';
 import { getMocViewBoxDimensions } from '../print/printLayoutPlanner';
-import { buildJunctionGeometry, type Vec2 } from './junctionGeometry';
+import {
+  buildJunctionGeometry,
+  getTurnDeltaSteps,
+  resolveTurnExitDirection,
+  type Vec2,
+} from './junctionGeometry';
 
 interface StagePhasingSvgProps {
   scenario: ScenarioData;
@@ -29,12 +34,6 @@ const DIR_ANGLES_DEG: Record<CompassDir, number> = {
 function vec(deg: number) {
   const rad = (deg * Math.PI) / 180;
   return { x: Math.cos(rad), y: Math.sin(rad) };
-}
-
-function exitAngleForTurn(entryDeg: number, turn: TurningType): number {
-  if (turn === 'S') return (entryDeg + 180) % 360;
-  if (turn === 'L') return (entryDeg + 90) % 360;
-  return (entryDeg + 270) % 360;
 }
 
 export function StagePhasingSvg({ scenario, result: _result, lang, printSizeMm }: StagePhasingSvgProps) {
@@ -71,26 +70,33 @@ export function StagePhasingSvg({ scenario, result: _result, lang, printSizeMm }
   const cellW = TABLE_W / stages.length;
   const cellTop = MARGIN_Y + HEADER_H;
 
-  // Dynamic road leg geometry derived from scenario arms + allowed/exit turns
+  // Dynamic road leg geometry derived from scenario arms + resolved turn exits
+  const activeIncomingDirs = new Set<CompassDir>(scenario.arms.map((a) => a.direction));
   const legAngleSet = new Set<number>();
   for (const arm of scenario.arms) {
-    const entryDeg = DIR_ANGLES_DEG[arm.direction];
-    legAngleSet.add(entryDeg);
+    legAngleSet.add(DIR_ANGLES_DEG[arm.direction]);
     if (arm.movements.length > 0) {
       for (const mv of arm.movements) {
-        legAngleSet.add(exitAngleForTurn(entryDeg, mv.turn));
+        const exitDir = resolveTurnExitDirection(arm.direction, mv.turn, activeIncomingDirs);
+        legAngleSet.add(DIR_ANGLES_DEG[exitDir]);
       }
     } else {
       for (const lg of scenario.laneGroups) {
         if (lg.armId !== arm.id) continue;
         for (const t of lg.allowedTurns) {
-          legAngleSet.add(exitAngleForTurn(entryDeg, t));
+          const exitDir = resolveTurnExitDirection(arm.direction, t, activeIncomingDirs);
+          legAngleSet.add(DIR_ANGLES_DEG[exitDir]);
         }
       }
     }
   }
   const legAngles =
     legAngleSet.size > 0 ? Array.from(legAngleSet).sort((a, b) => a - b) : [0, 90, 180, 270];
+  const hasAcuteGap =
+    legAngles.length > 1 &&
+    legAngles.some(
+      (deg, i) => ((legAngles[(i + 1) % legAngles.length] - deg + 360) % 360) <= 45,
+    );
 
   // Cluster per-arm movements the same way as DS2 to determine when an arm splits into movement IDs
   const splitArmSet = new Set<string>();
@@ -169,10 +175,10 @@ export function StagePhasingSvg({ scenario, result: _result, lang, printSizeMm }
   }
 
   const ARM_R = 46;
-  const HALF_W = 13;
-  const LANE_OFF = 6.2;
+  const HALF_W = hasAcuteGap ? 10.5 : 13;
+  const LANE_OFF = hasAcuteGap ? 4.8 : 6.2;
   const START_R = 42;
-  const BRANCH_R = 16;
+  const BRANCH_R = hasAcuteGap ? 22 : 16;
   const EXIT_R = 40;
 
   return (
@@ -640,10 +646,21 @@ export function StagePhasingSvg({ scenario, result: _result, lang, printSizeMm }
                       const by = cy + outV.y * BRANCH_R + leftV.y * LANE_OFF;
 
                       const labelText = labels.join(', ');
-                      const sideOffset = labelText.length > 3 ? 24 : 22;
-                      // Label anchored beside the entry nearside kerb edge, away from Stage letter
-                      const lx = cx + outV.x * 33 + leftV.x * sideOffset;
-                      const ly = cy + outV.y * 33 + leftV.y * sideOffset;
+                      const leftNeighborCrowded = legAngleSet.has((entryDeg + 45) % 360);
+                      const rightNeighborCrowded = legAngleSet.has((entryDeg + 315) % 360);
+                      const baseSideOffset = labelText.length > 3 ? 24 : 22;
+                      let lx: number;
+                      let ly: number;
+                      if (leftNeighborCrowded && !rightNeighborCrowded) {
+                        lx = cx + outV.x * 34 + rightV.x * (labelText.length > 3 ? 17 : 15);
+                        ly = cy + outV.y * 34 + rightV.y * (labelText.length > 3 ? 17 : 15);
+                      } else if (leftNeighborCrowded && rightNeighborCrowded) {
+                        lx = cx + outV.x * 39 + leftV.x * 12;
+                        ly = cy + outV.y * 39 + leftV.y * 12;
+                      } else {
+                        lx = cx + outV.x * 33 + leftV.x * baseSideOffset;
+                        ly = cy + outV.y * 33 + leftV.y * baseSideOffset;
+                      }
 
                       return (
                         <g key={`dir-${st.id}-${direction}`}>
@@ -658,22 +675,49 @@ export function StagePhasingSvg({ scenario, result: _result, lang, printSizeMm }
                           />
                           {turns.map((turn) => {
                             let d: string;
+                            const exitDir = resolveTurnExitDirection(
+                              direction,
+                              turn,
+                              activeIncomingDirs,
+                            );
+                            const deltaSteps = getTurnDeltaSteps(direction, exitDir);
                             if (turn === 'S') {
                               const ex = cx + inV.x * EXIT_R + leftV.x * LANE_OFF;
                               const ey = cy + inV.y * EXIT_R + leftV.y * LANE_OFF;
                               d = `M ${bx} ${by} L ${ex} ${ey}`;
-                            } else if (turn === 'L') {
-                              const qx = cx + outV.x * LANE_OFF + leftV.x * LANE_OFF;
-                              const qy = cy + outV.y * LANE_OFF + leftV.y * LANE_OFF;
-                              const ex = cx + leftV.x * EXIT_R + outV.x * LANE_OFF;
-                              const ey = cy + leftV.y * EXIT_R + outV.y * LANE_OFF;
-                              d = `M ${bx} ${by} Q ${qx} ${qy} ${ex} ${ey}`;
+                            } else if (Math.abs(deltaSteps) === 2) {
+                              if (turn === 'L') {
+                                const qx = cx + outV.x * LANE_OFF + leftV.x * LANE_OFF;
+                                const qy = cy + outV.y * LANE_OFF + leftV.y * LANE_OFF;
+                                const ex = cx + leftV.x * EXIT_R + outV.x * LANE_OFF;
+                                const ey = cy + leftV.y * EXIT_R + outV.y * LANE_OFF;
+                                d = `M ${bx} ${by} Q ${qx} ${qy} ${ex} ${ey}`;
+                              } else {
+                                const qx = cx + leftV.x * 2 + inV.x * LANE_OFF;
+                                const qy = cy + leftV.y * 2 + inV.y * LANE_OFF;
+                                const ex = cx + rightV.x * EXIT_R + inV.x * LANE_OFF;
+                                const ey = cy + rightV.y * EXIT_R + inV.y * LANE_OFF;
+                                d = `M ${bx} ${by} Q ${qx} ${qy} ${ex} ${ey}`;
+                              }
                             } else {
-                              const qx = cx + leftV.x * 2 + inV.x * LANE_OFF;
-                              const qy = cy + leftV.y * 2 + inV.y * LANE_OFF;
-                              const ex = cx + rightV.x * EXIT_R + inV.x * LANE_OFF;
-                              const ey = cy + rightV.y * EXIT_R + inV.y * LANE_OFF;
-                              d = `M ${bx} ${by} Q ${qx} ${qy} ${ex} ${ey}`;
+                              // Skewed ±45 deg or ±135 deg: smooth C1 cubic Bezier aligning entry to exit LHT lane
+                              const exitDeg = DIR_ANGLES_DEG[exitDir];
+                              const exitOutV = vec(exitDeg);
+                              const exitLeftV = { x: exitOutV.y, y: -exitOutV.x };
+                              const exitBranchX = cx + exitOutV.x * BRANCH_R + exitLeftV.x * LANE_OFF;
+                              const exitBranchY = cy + exitOutV.y * BRANCH_R + exitLeftV.y * LANE_OFF;
+                              const ex = cx + exitOutV.x * EXIT_R + exitLeftV.x * LANE_OFF;
+                              const ey = cy + exitOutV.y * EXIT_R + exitLeftV.y * LANE_OFF;
+                              const dist = Math.hypot(exitBranchX - bx, exitBranchY - by);
+                              const k =
+                                Math.abs(deltaSteps) === 3
+                                  ? Math.max(15, dist * 0.54)
+                                  : Math.max(10, dist * 0.46);
+                              const c1x = bx + inV.x * k;
+                              const c1y = by + inV.y * k;
+                              const c2x = exitBranchX - exitOutV.x * k;
+                              const c2y = exitBranchY - exitOutV.y * k;
+                              d = `M ${bx.toFixed(1)} ${by.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${exitBranchX.toFixed(1)} ${exitBranchY.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}`;
                             }
                             return (
                               <path

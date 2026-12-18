@@ -137,6 +137,41 @@ export function rightExitOf(d: CompassDir): CompassDir {
   return CW_DIRS[(CW_DIRS.indexOf(d) + 6) % 8];
 }
 
+export function getTurnDeltaSteps(entryDir: CompassDir, exitDir: CompassDir): number {
+  const inIdx = (CW_DIRS.indexOf(entryDir) + 4) % 8;
+  const exitIdx = CW_DIRS.indexOf(exitDir);
+  let d = (exitIdx - inIdx + 8) % 8;
+  if (d > 4) d -= 8; // -3..-1 = Left, 0 = Straight, +1..+3 = Right, 4 = U-turn
+  return d;
+}
+
+export function resolveTurnExitDirection(
+  entryDir: CompassDir,
+  turn: TurningType,
+  activeIncomingDirs: ReadonlySet<CompassDir>,
+): CompassDir {
+  if (turn === 'S') return oppOf(entryDir);
+  const canonicalStep = turn === 'L' ? -2 : 2;
+  let bestDir: CompassDir | null = null;
+  let bestScore = Infinity;
+
+  for (const cand of activeIncomingDirs) {
+    if (cand === entryDir) continue;
+    const step = getTurnDeltaSteps(entryDir, cand);
+    const inSector = turn === 'L' ? step >= -3 && step <= -1 : step >= 1 && step <= 3;
+    if (!inSector) continue;
+    // Exact ±90 deg wins first; gentle ±45 deg (±1 step) beats sharp ±135 deg (±3 step)
+    const score = Math.abs(step - canonicalStep) * 10 + Math.abs(step);
+    if (score < bestScore) {
+      bestScore = score;
+      bestDir = cand;
+    }
+  }
+
+  if (bestDir) return bestDir;
+  return turn === 'L' ? leftExitOf(entryDir) : rightExitOf(entryDir);
+}
+
 export function getDirVectors(dir: CompassDir): {
   deg: number;
   outVec: Vec2;
@@ -215,15 +250,24 @@ export function wrapLabel(text: string, maxUnits: number): string[] {
   return lines.slice(0, 2);
 }
 
-function computeLateralOffsets(count: number): number[] {
+function computeLateralOffsets(count: number, roadHalfW = ROAD_HALF_W): number[] {
   if (count <= 0) return [];
-  if (count === 1) return [21];
-  if (count === 2) return [30, 12];
-  if (count === 3) return [33, 21, 9];
-  const minOff = 8;
-  const maxOff = 35;
-  const step = (maxOff - minOff) / (count - 1);
-  return Array.from({ length: count }, (_, i) => Number((maxOff - i * step).toFixed(1)));
+  const base =
+    count === 1
+      ? [21]
+      : count === 2
+        ? [30, 12]
+        : count === 3
+          ? [33, 21, 9]
+          : Array.from({ length: count }, (_, i) => {
+              const minOff = 8;
+              const maxOff = 35;
+              const step = (maxOff - minOff) / (count - 1);
+              return Number((maxOff - i * step).toFixed(1));
+            });
+  if (roadHalfW >= 40) return base;
+  const ratio = roadHalfW / ROAD_HALF_W;
+  return base.map((v) => Number((v * ratio).toFixed(1)));
 }
 
 function buildArrowHeadPolygon(tip: Vec2, dir: Vec2, headLen: number, halfW: number): string {
@@ -236,24 +280,53 @@ function buildArrowHeadPolygon(tip: Vec2, dir: Vec2, headLen: number, halfW: num
 }
 
 function buildRoadShell(scenario: ScenarioData): {
-  roadDirs: CompassDir[];
-  roadFillPath: string;
-  kerbStrokePaths: string[];
-  armMarkings: ArmRoadMarkings[];
+  shell: {
+    roadDirs: CompassDir[];
+    roadFillPath: string;
+    kerbStrokePaths: string[];
+    armMarkings: ArmRoadMarkings[];
+  };
+  effRoadHalfW: number;
+  effCoreDist: number;
+  hasAcuteGap: boolean;
+  activeIncomingDirs: Set<CompassDir>;
 } {
+  const activeIncomingDirs = new Set<CompassDir>(scenario.arms.map((a) => a.direction));
   const dirSet = new Set<CompassDir>();
   for (const arm of scenario.arms) {
     dirSet.add(arm.direction);
-    for (const mv of arm.movements) {
-      if (mv.turn === 'S') dirSet.add(oppOf(arm.direction));
-      if (mv.turn === 'L') dirSet.add(leftExitOf(arm.direction));
-      if (mv.turn === 'R') dirSet.add(rightExitOf(arm.direction));
+    if (arm.movements.length > 0) {
+      for (const mv of arm.movements) {
+        dirSet.add(resolveTurnExitDirection(arm.direction, mv.turn, activeIncomingDirs));
+      }
+    } else {
+      for (const lg of scenario.laneGroups) {
+        if (lg.armId !== arm.id) continue;
+        for (const t of lg.allowedTurns) {
+          dirSet.add(resolveTurnExitDirection(arm.direction, t, activeIncomingDirs));
+        }
+      }
     }
   }
 
   // Sort clockwise by 0..360 angle (E=0, SE=45, S=90, SW=135, W=180, NW=225, N=270, NE=315)
   const angle0to360 = (d: CompassDir) => ((DIR_ANGLES_DEG[d] % 360) + 360) % 360;
   const roadDirs = Array.from(dirSet).sort((a, b) => angle0to360(a) - angle0to360(b));
+
+  let minGapDeg = 360;
+  if (roadDirs.length > 1) {
+    for (let i = 0; i < roadDirs.length; i++) {
+      const a = angle0to360(roadDirs[i]);
+      const b = angle0to360(roadDirs[(i + 1) % roadDirs.length]);
+      const gap = ((b - a) + 360) % 360;
+      if (gap > 0 && gap < minGapDeg) minGapDeg = gap;
+    }
+  }
+  const hasAcuteGap = roadDirs.length > 1 && minGapDeg <= 45;
+  const effRoadHalfW = hasAcuteGap ? 32 : ROAD_HALF_W;
+  const effFilletR = hasAcuteGap ? 12 : FILLET_R;
+  const effCoreDist = hasAcuteGap ? 80 : CORE_DIST;
+  const effStopDist = hasAcuteGap ? 84 : STOP_DIST;
 
   const center = { x: CX, y: CY };
   const kerbStrokePaths: string[] = [];
@@ -270,26 +343,26 @@ function buildRoadShell(scenario: ScenarioData): {
       const rawGap = ((angB - angA) + 360) % 360;
       const gapDeg = roadDirs.length === 1 ? 360 : rawGap;
 
-      const aOut = addVec(center, addVec(scaleVec(vA.outVec, ARM_LEN), scaleVec(vA.cwPerp, ROAD_HALF_W)));
-      const bOut = addVec(center, addVec(scaleVec(vB.outVec, ARM_LEN), scaleVec(vB.ccwPerp, ROAD_HALF_W)));
+      const aOut = addVec(center, addVec(scaleVec(vA.outVec, ARM_LEN), scaleVec(vA.cwPerp, effRoadHalfW)));
+      const bOut = addVec(center, addVec(scaleVec(vB.outVec, ARM_LEN), scaleVec(vB.ccwPerp, effRoadHalfW)));
 
       let kerbInner = '';
       if (gapDeg > 0 && gapDeg <= 135) {
         const halfRad = (gapDeg * Math.PI) / 360;
-        const dInt = ROAD_HALF_W / Math.tan(halfRad);
-        const tOff = FILLET_R / Math.tan(halfRad);
+        const dInt = effRoadHalfW / Math.tan(halfRad);
+        const tOff = effFilletR / Math.tan(halfRad);
         const tangentDist = Math.min(ARM_LEN - 6, dInt + tOff);
-        const pCorner = addVec(center, addVec(scaleVec(vA.outVec, dInt), scaleVec(vA.cwPerp, ROAD_HALF_W)));
-        const tA = addVec(center, addVec(scaleVec(vA.outVec, tangentDist), scaleVec(vA.cwPerp, ROAD_HALF_W)));
-        const tB = addVec(center, addVec(scaleVec(vB.outVec, tangentDist), scaleVec(vB.ccwPerp, ROAD_HALF_W)));
+        const pCorner = addVec(center, addVec(scaleVec(vA.outVec, dInt), scaleVec(vA.cwPerp, effRoadHalfW)));
+        const tA = addVec(center, addVec(scaleVec(vA.outVec, tangentDist), scaleVec(vA.cwPerp, effRoadHalfW)));
+        const tB = addVec(center, addVec(scaleVec(vB.outVec, tangentDist), scaleVec(vB.ccwPerp, effRoadHalfW)));
         kerbInner = `L ${ptStr(tA)} Q ${ptStr(pCorner)} ${ptStr(tB)} L ${ptStr(bOut)}`;
       } else if (gapDeg === 180) {
         kerbInner = `L ${ptStr(bOut)}`;
       } else {
         // gapDeg in (180..360]: round center shoulder smoothly with sweep=1, largeArc=0
-        const tA = addVec(center, scaleVec(vA.cwPerp, ROAD_HALF_W));
-        const tB = addVec(center, scaleVec(vB.ccwPerp, ROAD_HALF_W));
-        kerbInner = `L ${ptStr(tA)} A ${ROAD_HALF_W} ${ROAD_HALF_W} 0 0 1 ${ptStr(tB)} L ${ptStr(bOut)}`;
+        const tA = addVec(center, scaleVec(vA.cwPerp, effRoadHalfW));
+        const tB = addVec(center, scaleVec(vB.ccwPerp, effRoadHalfW));
+        kerbInner = `L ${ptStr(tA)} A ${effRoadHalfW} ${effRoadHalfW} 0 0 1 ${ptStr(tB)} L ${ptStr(bOut)}`;
       }
 
       kerbStrokePaths.push(`M ${ptStr(aOut)} ${kerbInner}`);
@@ -305,26 +378,29 @@ function buildRoadShell(scenario: ScenarioData): {
 
   const armMarkings: ArmRoadMarkings[] = roadDirs.map((dir) => {
     const v = getDirVectors(dir);
-    const hasIncoming = scenario.arms.some((a) => a.direction === dir);
+    const hasIncoming = activeIncomingDirs.has(dir);
     const isExitOnly = !hasIncoming;
 
-    const divStart = addVec(center, scaleVec(v.outVec, CORE_DIST));
+    const divStart = addVec(center, scaleVec(v.outVec, effCoreDist));
     const divEnd = addVec(center, scaleVec(v.outVec, ARM_LEN - 6));
 
     const stopBar = hasIncoming
       ? {
-          x1: CX + v.outVec.x * STOP_DIST + v.leftVec.x * 1,
-          y1: CY + v.outVec.y * STOP_DIST + v.leftVec.y * 1,
-          x2: CX + v.outVec.x * STOP_DIST + v.leftVec.x * (ROAD_HALF_W - 2),
-          y2: CY + v.outVec.y * STOP_DIST + v.leftVec.y * (ROAD_HALF_W - 2),
+          x1: CX + v.outVec.x * effStopDist + v.leftVec.x * 1,
+          y1: CY + v.outVec.y * effStopDist + v.leftVec.y * 1,
+          x2: CX + v.outVec.x * effStopDist + v.leftVec.x * (effRoadHalfW - 2),
+          y2: CY + v.outVec.y * effStopDist + v.leftVec.y * (effRoadHalfW - 2),
         }
       : undefined;
 
     let exitChevronPath: string | undefined;
     if (isExitOnly) {
-      const tip = addVec(center, addVec(scaleVec(v.outVec, ARM_LEN - 18), scaleVec(v.ccwPerp, 21)));
+      const tip = addVec(
+        center,
+        addVec(scaleVec(v.outVec, ARM_LEN - 18), scaleVec(v.ccwPerp, effRoadHalfW * 0.5)),
+      );
       const back = scaleVec(v.outVec, -10);
-      const wing = scaleVec(v.ccwPerp, 6);
+      const wing = scaleVec(v.ccwPerp, hasAcuteGap ? 5 : 6);
       const p1 = addVec(tip, addVec(back, wing));
       const p2 = addVec(tip, addVec(back, scaleVec(wing, -1)));
       exitChevronPath = `M ${ptStr(p1)} L ${ptStr(tip)} L ${ptStr(p2)}`;
@@ -332,10 +408,12 @@ function buildRoadShell(scenario: ScenarioData): {
 
     // Pedestrian zebra crossing bars across road neck
     const pedZebraLines: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    const stripeOffsets = [-30, -18, -6, 6, 18, 30];
+    const stripeOffsets = hasAcuteGap ? [-22, -13, -4, 4, 13, 22] : [-30, -18, -6, 6, 18, 30];
+    const zebraIn = hasAcuteGap ? effCoreDist - 6 : effCoreDist - 10;
+    const zebraOut = hasAcuteGap ? effCoreDist + 2 : effCoreDist + 4;
     for (const sOff of stripeOffsets) {
-      const p1 = addVec(center, addVec(scaleVec(v.outVec, CORE_DIST - 10), scaleVec(v.cwPerp, sOff)));
-      const p2 = addVec(center, addVec(scaleVec(v.outVec, CORE_DIST + 4), scaleVec(v.cwPerp, sOff)));
+      const p1 = addVec(center, addVec(scaleVec(v.outVec, zebraIn), scaleVec(v.cwPerp, sOff)));
+      const p2 = addVec(center, addVec(scaleVec(v.outVec, zebraOut), scaleVec(v.cwPerp, sOff)));
       pedZebraLines.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
     }
 
@@ -351,15 +429,22 @@ function buildRoadShell(scenario: ScenarioData): {
   });
 
   return {
-    roadDirs,
-    roadFillPath: fillParts.join(' '),
-    kerbStrokePaths,
-    armMarkings,
+    shell: {
+      roadDirs,
+      roadFillPath: fillParts.join(' '),
+      kerbStrokePaths,
+      armMarkings,
+    },
+    effRoadHalfW,
+    effCoreDist,
+    hasAcuteGap,
+    activeIncomingDirs,
   };
 }
 
 function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
-  const shell = buildRoadShell(scenario);
+  const { shell, effRoadHalfW, effCoreDist, hasAcuteGap, activeIncomingDirs } =
+    buildRoadShell(scenario);
   const center = { x: CX, y: CY };
 
   const allFlows = scenario.arms.flatMap((a) => a.movements.map((m) => m.flowPcu || 0));
@@ -391,7 +476,7 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
         const td = turnRank[a.turn] - turnRank[b.turn];
         return td !== 0 ? td : a.mvIdx - b.mvIdx;
       });
-      const offs = computeLateralOffsets(combined.length);
+      const offs = computeLateralOffsets(combined.length, effRoadHalfW);
       combined.forEach((entry, sIdx) => {
         dirMovementOffsets.set(`${dir}::${entry.armId}::${entry.mvIdx}`, offs[sIdx]);
       });
@@ -402,7 +487,7 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
           const diff = turnRank[x.mv.turn] - turnRank[y.mv.turn];
           return diff !== 0 ? diff : x.idx - y.idx;
         });
-        const offs = computeLateralOffsets(indexedMvs.length);
+        const offs = computeLateralOffsets(indexedMvs.length, effRoadHalfW);
         indexedMvs.forEach((entry, sIdx) => {
           dirMovementOffsets.set(`${dir}::${a.id}::${entry.idx}`, offs[sIdx]);
         });
@@ -433,14 +518,16 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
     }
 
     const rawMvs: RawMovement[] = indexedMvs.map(({ mv, idx }) => {
-      const laneOffset = dirMovementOffsets.get(`${arm.direction}::${arm.id}::${idx}`) ?? 21;
+      const laneOffset =
+        dirMovementOffsets.get(`${arm.direction}::${arm.id}::${idx}`) ??
+        Math.round(effRoadHalfW * 0.5);
       const startPt = addVec(
         center,
         addVec(scaleVec(v.outVec, ARM_LEN - 6), scaleVec(v.leftVec, laneOffset)),
       );
       const stopPt = addVec(
         center,
-        addVec(scaleVec(v.outVec, CORE_DIST), scaleVec(v.leftVec, laneOffset)),
+        addVec(scaleVec(v.outVec, effCoreDist), scaleVec(v.leftVec, laneOffset)),
       );
 
       const flowRatio = Math.sqrt(Math.max(0, mv.flowPcu || 0) / maxFlow);
@@ -455,9 +542,10 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
 
       if (mv.turn === 'S') {
         exitDir = v.inVec;
+        const straightReach = Math.max(112, effCoreDist + 42);
         exitTip = addVec(
           center,
-          addVec(scaleVec(v.inVec, 112), scaleVec(v.leftVec, laneOffset)),
+          addVec(scaleVec(v.inVec, straightReach), scaleVec(v.leftVec, laneOffset)),
         );
         ctrlPt = {
           x: Number(((stopPt.x + exitTip.x) / 2).toFixed(1)),
@@ -465,44 +553,77 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
         };
         const lineEnd = addVec(exitTip, scaleVec(exitDir, -headLen * 0.72));
         arrowPath = `M ${ptStr(startPt)} L ${ptStr(lineEnd)}`;
-      } else if (mv.turn === 'L') {
-        // Exits along leftVec keeping left => +outVec
-        exitDir = v.leftVec;
-        const exitOffset = 28;
-        const ctrl = addVec(
-          center,
-          addVec(scaleVec(v.outVec, exitOffset), scaleVec(v.leftVec, laneOffset)),
-        );
-        ctrlPt = ctrl;
-        const curveEnd = addVec(
-          center,
-          addVec(scaleVec(v.outVec, exitOffset), scaleVec(v.leftVec, CORE_DIST)),
-        );
-        exitTip = addVec(
-          center,
-          addVec(scaleVec(v.outVec, exitOffset), scaleVec(v.leftVec, 102)),
-        );
-        const lineEnd = addVec(exitTip, scaleVec(exitDir, -headLen * 0.72));
-        arrowPath = `M ${ptStr(startPt)} L ${ptStr(stopPt)} Q ${ptStr(ctrl)} ${ptStr(curveEnd)} L ${ptStr(lineEnd)}`;
       } else {
-        // Exits along rightVec keeping left => +inVec
-        exitDir = v.rightVec;
-        const exitOffset = 14;
-        const ctrl = addVec(
-          center,
-          addVec(scaleVec(v.leftVec, laneOffset), scaleVec(v.inVec, exitOffset)),
-        );
-        ctrlPt = ctrl;
-        const curveEnd = addVec(
-          center,
-          addVec(scaleVec(v.rightVec, CORE_DIST), scaleVec(v.inVec, exitOffset)),
-        );
-        exitTip = addVec(
-          center,
-          addVec(scaleVec(v.rightVec, 96), scaleVec(v.inVec, exitOffset)),
-        );
-        const lineEnd = addVec(exitTip, scaleVec(exitDir, -headLen * 0.72));
-        arrowPath = `M ${ptStr(startPt)} L ${ptStr(stopPt)} Q ${ptStr(ctrl)} ${ptStr(curveEnd)} L ${ptStr(lineEnd)}`;
+        const resolvedExit = resolveTurnExitDirection(arm.direction, mv.turn, activeIncomingDirs);
+        const deltaSteps = getTurnDeltaSteps(arm.direction, resolvedExit);
+
+        if (Math.abs(deltaSteps) === 2 && !hasAcuteGap) {
+          if (mv.turn === 'L') {
+            exitDir = v.leftVec;
+            const exitOffset = 28;
+            const ctrl = addVec(
+              center,
+              addVec(scaleVec(v.outVec, exitOffset), scaleVec(v.leftVec, laneOffset)),
+            );
+            ctrlPt = ctrl;
+            const curveEnd = addVec(
+              center,
+              addVec(scaleVec(v.outVec, exitOffset), scaleVec(v.leftVec, CORE_DIST)),
+            );
+            exitTip = addVec(
+              center,
+              addVec(scaleVec(v.outVec, exitOffset), scaleVec(v.leftVec, 102)),
+            );
+            const lineEnd = addVec(exitTip, scaleVec(exitDir, -headLen * 0.72));
+            arrowPath = `M ${ptStr(startPt)} L ${ptStr(stopPt)} Q ${ptStr(ctrl)} ${ptStr(curveEnd)} L ${ptStr(lineEnd)}`;
+          } else {
+            exitDir = v.rightVec;
+            const exitOffset = 14;
+            const ctrl = addVec(
+              center,
+              addVec(scaleVec(v.leftVec, laneOffset), scaleVec(v.inVec, exitOffset)),
+            );
+            ctrlPt = ctrl;
+            const curveEnd = addVec(
+              center,
+              addVec(scaleVec(v.rightVec, CORE_DIST), scaleVec(v.inVec, exitOffset)),
+            );
+            exitTip = addVec(
+              center,
+              addVec(scaleVec(v.rightVec, 96), scaleVec(v.inVec, exitOffset)),
+            );
+            const lineEnd = addVec(exitTip, scaleVec(exitDir, -headLen * 0.72));
+            arrowPath = `M ${ptStr(startPt)} L ${ptStr(stopPt)} Q ${ptStr(ctrl)} ${ptStr(curveEnd)} L ${ptStr(lineEnd)}`;
+          }
+        } else {
+          const exitV = getDirVectors(resolvedExit);
+          exitDir = exitV.outVec;
+          const exitLeft = exitV.ccwPerp; // HK LHT exit lane half
+          const exitOffset =
+            mv.turn === 'L'
+              ? Math.round(effRoadHalfW * 0.62)
+              : Math.round(effRoadHalfW * 0.36);
+          const curveEnd = addVec(
+            center,
+            addVec(scaleVec(exitDir, effCoreDist), scaleVec(exitLeft, exitOffset)),
+          );
+          const exitReach = Math.max(106, effCoreDist + 34);
+          exitTip = addVec(
+            center,
+            addVec(scaleVec(exitDir, exitReach), scaleVec(exitLeft, exitOffset)),
+          );
+          const dist = Math.hypot(curveEnd.x - stopPt.x, curveEnd.y - stopPt.y);
+          const k =
+            Math.abs(deltaSteps) === 3 ? Math.max(30, dist * 0.52) : Math.max(22, dist * 0.46);
+          const c1 = addVec(stopPt, scaleVec(v.inVec, k));
+          const c2 = addVec(curveEnd, scaleVec(exitDir, -k));
+          ctrlPt = {
+            x: Number(((c1.x + c2.x) / 2).toFixed(1)),
+            y: Number(((c1.y + c2.y) / 2).toFixed(1)),
+          };
+          const lineEnd = addVec(exitTip, scaleVec(exitDir, -headLen * 0.72));
+          arrowPath = `M ${ptStr(startPt)} L ${ptStr(stopPt)} C ${ptStr(c1)} ${ptStr(c2)} ${ptStr(curveEnd)} L ${ptStr(lineEnd)}`;
+        }
       }
 
       const arrowHeadPoints = buildArrowHeadPolygon(exitTip, exitDir, headLen, headHalfW);
@@ -865,8 +986,12 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
     };
   });
 
-  if (isDenseLayout) {
-    // Deterministic separation solver keeping all dense boxes inside viewBox & clear of North compass + central road intersection
+  const hasDiagonalArm = scenario.arms.some(
+    (a) => !['W', 'E', 'N', 'S'].includes(a.direction),
+  );
+
+  if (isDenseLayout || hasDiagonalArm) {
+    // Deterministic separation solver keeping boxes inside viewBox & clear of North compass + central road intersection
     const compassFixed: RectBox = { x: 8, y: 8, w: 50, h: 50 };
     const centerRoadFixed: RectBox = {
       x: CX - ARM_LEN + 10,
@@ -902,8 +1027,8 @@ function buildAutoJunctionGeometry(scenario: ScenarioData): JunctionGeometry {
           clampBox(item.box);
           moved = true;
         }
-        // Gentle nudge away from deep road core only if plenty of outer margin exists
-        if (rectsOverlap(item.box, centerRoadFixed, 0)) {
+        // Gentle nudge away from deep road core in dense layouts
+        if (isDenseLayout && rectsOverlap(item.box, centerRoadFixed, 0)) {
           const cxB = item.box.x + item.box.w / 2;
           const cyB = item.box.y + item.box.h / 2;
           const pushL = item.box.x + item.box.w - centerRoadFixed.x;

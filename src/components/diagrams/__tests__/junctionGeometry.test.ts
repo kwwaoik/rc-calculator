@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCswrSampleProject, createTemplateProject } from '../../../data/presets';
+import type { ScenarioData } from '../../../types/rc';
 import {
   buildJunctionGeometry,
   CANVAS_H,
@@ -8,6 +9,7 @@ import {
   CX,
   CY,
   rectsOverlap,
+  resolveTurnExitDirection,
   type JunctionGeometry,
   type RectBox,
 } from '../junctionGeometry';
@@ -170,5 +172,111 @@ describe('SIDRA/LinSig Junction Flow Diagram Geometry', () => {
     const extendedGeom = buildJunctionGeometry(extendedScenario);
     expect(extendedGeom.mode).toBe('custom');
     expect(extendedGeom.armLayouts.flatMap((a) => a.movements)).toHaveLength(7);
+  });
+
+  it('resolves skewed 4-arm (N/S/NW/SE) and 3-in 5-out (NW/SE/W) turns onto actual legs without phantom arms or label overlaps', () => {
+    const baseMeta = createTemplateProject('custom').scenarios[0];
+    const skewed4Dirs = new Set(['N', 'S', 'NW', 'SE'] as const);
+    expect(resolveTurnExitDirection('N', 'L', skewed4Dirs)).toBe('SE');
+    expect(resolveTurnExitDirection('N', 'R', skewed4Dirs)).toBe('NW');
+    expect(resolveTurnExitDirection('NW', 'L', skewed4Dirs)).toBe('N');
+    expect(resolveTurnExitDirection('NW', 'R', skewed4Dirs)).toBe('S');
+
+    const skewedScenario: ScenarioData = {
+      ...baseMeta,
+      arms: [
+        {
+          id: 'a-n',
+          name: 'Approach N',
+          shortCode: '1',
+          direction: 'N',
+          movements: [
+            { id: '1a', turn: 'L', flowPcu: 150 },
+            { id: '1b', turn: 'S', flowPcu: 400 },
+            { id: '1c', turn: 'R', flowPcu: 120 },
+          ],
+        },
+        {
+          id: 'a-s',
+          name: 'Approach S',
+          shortCode: '2',
+          direction: 'S',
+          movements: [
+            { id: '2a', turn: 'L', flowPcu: 140 },
+            { id: '2b', turn: 'S', flowPcu: 420 },
+            { id: '2c', turn: 'R', flowPcu: 110 },
+          ],
+        },
+        {
+          id: 'a-nw',
+          name: 'Diagonal NW',
+          shortCode: '3',
+          direction: 'NW',
+          movements: [
+            { id: '3a', turn: 'L', flowPcu: 100 },
+            { id: '3b', turn: 'S', flowPcu: 350 },
+            { id: '3c', turn: 'R', flowPcu: 90 },
+          ],
+        },
+        {
+          id: 'a-se',
+          name: 'Diagonal SE',
+          shortCode: '4',
+          direction: 'SE',
+          movements: [
+            { id: '4a', turn: 'L', flowPcu: 110 },
+            { id: '4b', turn: 'S', flowPcu: 360 },
+            { id: '4c', turn: 'R', flowPcu: 95 },
+          ],
+        },
+      ],
+    };
+
+    const skewedGeom = buildJunctionGeometry(skewedScenario);
+    expect(skewedGeom.roadDirs).toEqual(['SE', 'S', 'NW', 'N']);
+    assertNoLabelOverlaps(skewedGeom);
+
+    // 3-in 5-out (NW, SE, W) with L/S/R -> exact {E, SE, W, NW, NE} with zero phantom N/S/SW
+    const threeInFiveOut: ScenarioData = {
+      ...baseMeta,
+      arms: [
+        {
+          id: 'a-nw',
+          name: 'Boundary St (NW)',
+          shortCode: '1',
+          direction: 'NW',
+          movements: [
+            { id: '1a', turn: 'L', flowPcu: 150 },
+            { id: '1b', turn: 'S', flowPcu: 500 },
+            { id: '1c', turn: 'R', flowPcu: 120 },
+          ],
+        },
+        {
+          id: 'a-w',
+          name: 'Tai Nan St (W)',
+          shortCode: '2',
+          direction: 'W',
+          movements: [
+            { id: '2a', turn: 'L', flowPcu: 120 },
+            { id: '2b', turn: 'S', flowPcu: 350 },
+            { id: '2c', turn: 'R', flowPcu: 80 },
+          ],
+        },
+        {
+          id: 'a-se',
+          name: 'Lai Chi Kok Rd (SE)',
+          shortCode: '3',
+          direction: 'SE',
+          movements: [
+            { id: '3a', turn: 'L', flowPcu: 140 },
+            { id: '3b', turn: 'S', flowPcu: 480 },
+            { id: '3c', turn: 'R', flowPcu: 100 },
+          ],
+        },
+      ],
+    };
+    const geom5Out = buildJunctionGeometry(threeInFiveOut);
+    expect(geom5Out.roadDirs).toEqual(['E', 'SE', 'W', 'NW', 'NE']);
+    assertNoLabelOverlaps(geom5Out);
   });
 });
