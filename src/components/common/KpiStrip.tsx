@@ -38,7 +38,10 @@ export function KpiStrip({
   onQuickBalance,
   onJumpToStep3,
 }: KpiStripProps) {
-  const isBlank = result.laneResults.length === 0 || result.cycleTimeSec <= 0;
+  const isBlank =
+    result.laneResults.length === 0 ||
+    result.cycleTimeSec <= 0 ||
+    (result.sumY <= 0 && result.totalDemandPcu <= 0);
   const rcCycleStatus = isBlank ? 'ok' : getRcStatus(result.rcCyclePct, isNewJunction);
   const rcUltStatus = isBlank ? 'ok' : getRcStatus(result.rcUltPct, isNewJunction);
   const xStatus = isBlank ? 'ok' : getXStatus(result.maxDegreeOfSaturation);
@@ -145,7 +148,11 @@ export function KpiStrip({
           <span>{lang === 'zh' ? '最高飽和度 Max X' : 'Max Deg. Sat. X'}</span>
           {!compact && <Tooltip tipKey="degreeOfSaturation" lang={lang} />}
         </div>
-        <div className="kpi-value">{result.maxDegreeOfSaturation.toFixed(3)}</div>
+        <div className="kpi-value">
+          {!isBlank && Number.isFinite(result.maxDegreeOfSaturation)
+            ? result.maxDegreeOfSaturation.toFixed(3)
+            : '--'}
+        </div>
         <div className="kpi-sub">
           {lang === 'zh'
             ? `總流量 ${Math.round(result.totalFlowPcu).toLocaleString()} pcu`

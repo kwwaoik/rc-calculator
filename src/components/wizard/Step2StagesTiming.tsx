@@ -944,6 +944,7 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                           <thead>
                             <tr>
                               <th style={{ width: 82 }}>{lang === 'zh' ? '流向 / 轉向' : 'Movement'}</th>
+                              <th style={{ width: 58 }}>SG#</th>
                               <th className="num" style={{ width: 64 }}>{lang === 'zh' ? '流量 (pcu/h)' : 'Flow'}</th>
                               <th>{lang === 'zh' ? '運行燈期 Active Stages（可多選）' : 'Active Stages (multi-select)'}</th>
                               <th style={{ minWidth: 184 }}>{lang === 'zh' ? '燈號類型' : 'Signal Head'}</th>
@@ -973,6 +974,27 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                       <strong className="mono">{mv.id}</strong>
                                       <span className="badge badge-muted">{turnLabel}</span>
                                     </div>
+                                  </td>
+                                  <td>
+                                    <input
+                                      type="text"
+                                      className="input input-sm"
+                                      style={{
+                                        width: 48,
+                                        padding: '3px 5px',
+                                        textAlign: 'center',
+                                        fontWeight: 600,
+                                      }}
+                                      aria-label={`Movement ${mv.id} SG code`}
+                                      value={mv.sgCode ?? arm.shortCode}
+                                      onChange={(e) =>
+                                        onUpdateScenario((prev) =>
+                                          updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
+                                            sgCode: e.target.value,
+                                          }),
+                                        )
+                                      }
+                                    />
                                   </td>
                                   <td className="num tabular-nums">{mv.flowPcu}</td>
                                   <td>
@@ -1130,41 +1152,41 @@ export function Step2StagesTiming({ scenario, result, lang, onUpdateScenario }: 
                                     </select>
                                   </td>
                                   <td>
-                                    <input
-                                      type="number"
+                                    <NumericInput
+                                      integer
                                       min={0}
-                                      step={1}
+                                      max={30}
+                                      fallback={0}
                                       className="input input-sm input-num"
                                       style={{ padding: '4px 6px' }}
                                       aria-label={`Movement ${mv.id} LS`}
                                       value={resolved.lsSec}
-                                      onChange={(e) => {
-                                        const val = Math.max(0, Math.round(parseFloat(e.target.value) || 0));
+                                      onValueChange={(val) =>
                                         onUpdateScenario((prev) =>
                                           updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
                                             lsSec: val,
                                           }),
-                                        );
-                                      }}
+                                        )
+                                      }
                                     />
                                   </td>
                                   <td>
-                                    <input
-                                      type="number"
+                                    <NumericInput
+                                      integer
                                       min={0}
-                                      step={1}
+                                      max={30}
+                                      fallback={0}
                                       className="input input-sm input-num"
                                       style={{ padding: '4px 6px' }}
                                       aria-label={`Movement ${mv.id} ECO`}
                                       value={resolved.ecoSec}
-                                      onChange={(e) => {
-                                        const val = Math.max(0, Math.round(parseFloat(e.target.value) || 0));
+                                      onValueChange={(val) =>
                                         onUpdateScenario((prev) =>
                                           updateMovementPhasingInScenario(prev, arm.id, mvIdx, {
                                             ecoSec: val,
                                           }),
-                                        );
-                                      }}
+                                        )
+                                      }
                                     />
                                   </td>
                                   <td className="num tabular-nums">

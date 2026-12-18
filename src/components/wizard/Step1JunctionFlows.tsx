@@ -11,6 +11,7 @@ import type {
   ScenarioData,
   TurningType,
 } from '../../types/rc';
+import { NumericInput } from '../common/NumericInput';
 
 interface Step1Props {
   meta: ProjectMeta;
@@ -45,8 +46,8 @@ export function Step1JunctionFlows({
       shortCode: String(nextIdx),
       direction: fallbackDir,
       movements: [
-        { id: `${nextIdx}a`, turn: 'L', flowPcu: 120 },
-        { id: `${nextIdx}b`, turn: 'S', flowPcu: 350 },
+        { id: `${nextIdx}a`, sgCode: String(nextIdx), turn: 'L', flowPcu: 0 },
+        { id: `${nextIdx}b`, sgCode: String(nextIdx), turn: 'S', flowPcu: 0 },
       ],
     };
     onUpdateScenario((prev) => {
@@ -58,17 +59,17 @@ export function Step1JunctionFlows({
         label: `${nextIdx}a${nextIdx}b`,
         stageId: firstVehStageId,
         stageIds: [firstVehStageId],
-        laneWidthM: 3.2,
+        laneWidthM: 3.0,
         numLanes: 1,
-        turningRadiusM: 15,
+        turningRadiusM: 10,
         opposing: false,
-        nearside: 'none',
+        nearside: 'N',
         uphillGradientPct: 0,
         flareLengthM: 0,
         shareEffectPcu: 0,
         allowedTurns: ['L', 'S'],
-        flowLeft: 120,
-        flowStraight: 350,
+        flowLeft: 0,
+        flowStraight: 0,
         flowRight: 0,
         greenOffsetSec: 0,
       };
@@ -126,7 +127,10 @@ export function Step1JunctionFlows({
           const suffix = String.fromCharCode(97 + a.movements.length);
           return {
             ...a,
-            movements: [...a.movements, { id: `${a.shortCode}${suffix}`, turn: nextTurn, flowPcu: 100 }],
+            movements: [
+              ...a.movements,
+              { id: `${a.shortCode}${suffix}`, sgCode: a.shortCode, turn: nextTurn, flowPcu: 0 },
+            ],
           };
         }),
       };
@@ -437,16 +441,14 @@ export function Step1JunctionFlows({
                               </select>
                             </td>
                             <td>
-                              <input
-                                type="number"
+                              <NumericInput
                                 min={0}
-                                step={1}
+                                fallback={0}
                                 className="input input-sm input-num"
+                                aria-label={`Movement ${mv.id} demand`}
                                 value={mv.flowPcu}
-                                onChange={(e) =>
-                                  updateMovement(arm.id, mvIdx, {
-                                    flowPcu: Math.max(0, parseFloat(e.target.value) || 0),
-                                  })
+                                onValueChange={(val) =>
+                                  updateMovement(arm.id, mvIdx, { flowPcu: val })
                                 }
                               />
                             </td>

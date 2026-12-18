@@ -307,15 +307,14 @@ export function ExpertTableView({
                             </select>
                           </td>
                           <td className="num">
-                            <input
-                              type="number"
+                            <NumericInput
                               min={0}
+                              fallback={0}
                               className="input input-sm input-num"
                               style={{ width: 76, display: 'inline-block' }}
                               aria-label={`Movement ${mv.id} flow`}
                               value={mv.flowPcu}
-                              onChange={(e) => {
-                                const val = Math.max(0, parseFloat(e.target.value) || 0);
+                              onValueChange={(val) =>
                                 onUpdateScenario((prev) =>
                                   applyLiveAutoBalance(
                                     {
@@ -333,8 +332,8 @@ export function ExpertTableView({
                                     },
                                     [arm.id],
                                   ),
-                                );
-                              }}
+                                )
+                              }
                             />
                           </td>
                           <td className="num">

@@ -1,4 +1,11 @@
-import { AlertTriangle, ArrowLeft, ArrowRight, FileSpreadsheet, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  FileSpreadsheet,
+  Zap,
+} from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AboutDialog } from './components/common/AboutDialog';
 import { AlertsPanel } from './components/common/AlertsPanel';
@@ -14,6 +21,7 @@ import { JunctionDiagramSvg } from './components/diagrams/JunctionDiagramSvg';
 import { StagePhasingSvg } from './components/diagrams/StagePhasingSvg';
 import { HeaderBar, type AppViewMode } from './components/layout/HeaderBar';
 import { PrintReport } from './components/print/PrintReport';
+import { QuickJunctionBuilderModal } from './components/wizard/QuickJunctionBuilderModal';
 import { Step1JunctionFlows } from './components/wizard/Step1JunctionFlows';
 import { Step2StagesTiming } from './components/wizard/Step2StagesTiming';
 import { Step3LaneGroups } from './components/wizard/Step3LaneGroups';
@@ -82,6 +90,8 @@ export function App() {
   const [activeDialog, setActiveDialog] = useState<ActiveDialog | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState<boolean>(() => !hasSeenQuickStartGuide());
+  const [quickBuilderOpen, setQuickBuilderOpen] = useState(false);
+  const [quickCreatedProjectId, setQuickCreatedProjectId] = useState<string | null>(null);
   const [storageWarning, setStorageWarning] = useState(false);
 
   const activeProject = useMemo(
@@ -163,6 +173,17 @@ export function App() {
     setActiveProjectId(proj.id);
     setWizardStep(0);
     setViewMode('wizard');
+  };
+
+  const handleCreateQuickProject = (proj: RcProject) => {
+    setProjects((prev) => [proj, ...prev]);
+    setActiveProjectId(proj.id);
+    setSelectedArmId(undefined);
+    setViewMode('wizard');
+    setWizardStep(0);
+    setQuickBuilderOpen(false);
+    setQuickCreatedProjectId(proj.id);
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
   };
 
   const handleDeleteProject = (id: string) => {
@@ -522,6 +543,7 @@ export function App() {
         }}
         onDeleteProject={handleDeleteProject}
         onCreateTemplateProject={handleCreateTemplateProject}
+        onOpenQuickBuilder={() => setQuickBuilderOpen(true)}
         onResetCswrSample={handleResetCswrSample}
         onSelectScenario={(id) =>
           updateActiveProject((proj) => ({ ...proj, activeScenarioId: id }))
@@ -569,7 +591,8 @@ export function App() {
       )}
 
       <main className="main-container no-print">
-        {viewMode !== 'compare' && (flowSync.hasAnyFlowIssue || flowSync.cycleMismatch) && (
+        {viewMode !== 'compare' &&
+          (flowSync.hasAnyFlowIssue || (flowSync.cycleMismatch && result.totalDemandPcu > 0)) && (
           <div
             className={`guardrail-banner ${flowSync.hasFlowMismatch ? 'error' : 'warning'}`}
             role="status"
@@ -722,6 +745,28 @@ export function App() {
                   );
                 })}
               </nav>
+
+              {wizardStep === 0 &&
+                quickCreatedProjectId === activeProject.id &&
+                result.totalDemandPcu === 0 && (
+                  <div className="qjb-created-banner" role="status">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                      <span>
+                        {lang === 'zh'
+                          ? '新路口架構已建立！請於下方「1B」輸入各方向轉向車流（pcu/h），系統會即時自動平衡車道並計算 R.C.。'
+                          : 'Junction skeleton created! Enter turning flows (pcu/h) in 1B below — lanes & Live R.C. will auto-balance automatically.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => setQuickCreatedProjectId(null)}
+                    >
+                      {lang === 'zh' ? '知道了' : 'Dismiss'}
+                    </button>
+                  </div>
+                )}
 
               {wizardStep === 0 && (
                 <Step1JunctionFlows
@@ -943,6 +988,17 @@ export function App() {
         open={guideOpen}
         lang={lang}
         onClose={handleCloseGuide}
+        onOpenQuickBuild={() => {
+          handleCloseGuide();
+          setQuickBuilderOpen(true);
+        }}
+      />
+
+      <QuickJunctionBuilderModal
+        open={quickBuilderOpen}
+        lang={lang}
+        onClose={() => setQuickBuilderOpen(false)}
+        onCreateProject={handleCreateQuickProject}
       />
 
       <AboutDialog

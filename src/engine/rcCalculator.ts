@@ -1245,6 +1245,7 @@ export function calculateScenario(
     meta,
     sumY,
     lostTimeSec,
+    totalDemandPcu,
     cmSec,
     rcUltPct,
     rcCyclePct,
@@ -1291,6 +1292,7 @@ function generateAlerts(params: {
   meta?: Partial<ProjectMeta>;
   sumY: number;
   lostTimeSec: number;
+  totalDemandPcu: number;
   cmSec: number;
   rcUltPct: number;
   rcCyclePct: number;
@@ -1306,6 +1308,7 @@ function generateAlerts(params: {
     meta,
     sumY,
     lostTimeSec,
+    totalDemandPcu,
     cmSec,
     rcUltPct,
     rcCyclePct,
@@ -1404,7 +1407,7 @@ function generateAlerts(params: {
     });
   }
 
-  if (C > 0 && !cycleBalanced) {
+  if (C > 0 && totalDemandPcu > 0 && !cycleBalanced) {
     alerts.push({
       id: 'cycle-sum-mismatch',
       severity: 'warning',

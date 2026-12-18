@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCswrSampleProject, createTemplateProject } from '../../../data/presets';
+import { applyLiveAutoBalance } from '../../../engine/laneBalancer';
 import { calculateScenario } from '../../../engine/rcCalculator';
 import {
   getLaneStageConflict,
@@ -22,6 +23,19 @@ import {
   DS2_PLOT_W,
   DS2_PLOT_X,
 } from '../cycleTimingGeometry';
+
+function hydrateTemplateFlows(sc: ScenarioData, defaultFlow = 400): ScenarioData {
+  return applyLiveAutoBalance({
+    ...sc,
+    arms: sc.arms.map((arm) => ({
+      ...arm,
+      movements: arm.movements.map((mv) => ({
+        ...mv,
+        flowPcu: mv.flowPcu > 0 ? mv.flowPcu : defaultFlow,
+      })),
+    })),
+  });
+}
 
 describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', () => {
   it('resolves and patches Start D, Red/Amber, Amber, End D accurately while preserving intergreenSec parity', () => {
@@ -120,21 +134,28 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
     expect(arm1Row.endDelayBox?.outsideTick).toBe(false);
     expect(arm2Row.endDelayBox).toBeUndefined();
 
-    // Crossroad preset has endDelaySec: 1 (I=6) -> narrow exterior —D1 tick
+    // Hydrate crossroad template with flows and endDelaySec: 1 (I=6) -> narrow exterior —D1 tick
     const crossroad = createTemplateProject('crossroad');
-    const crRes = calculateScenario(crossroad.scenarios[0], crossroad.meta);
-    const crModel = buildCycleTimingModel(crossroad.scenarios[0], crRes);
+    const crSc = updateMovementPhasingInScenario(
+      hydrateTemplateFlows(crossroad.scenarios[0]),
+      'arm1',
+      0,
+      { ecoSec: 1 },
+    );
+    const crRes = calculateScenario(crSc, crossroad.meta);
+    const crModel = buildCycleTimingModel(crSc, crRes);
     expect(crModel.rows[0].endDelayBox?.label).toBe('D1');
     expect(crModel.rows[0].endDelayBox?.outsideTick).toBe(true);
   });
 
   it('auto-splits arm rows when movements differ and renders continuous green across multi-stage A+B', async () => {
     const tProj = createTemplateProject('t-junction');
-    let sc = tProj.scenarios[0];
+    let sc = hydrateTemplateFlows(tProj.scenarios[0]);
 
     // Make movement 1b run across Stages A + B continuously, while 1a remains in Stage A only with ECO = 3
-    sc = updateMovementPhasingInScenario(sc, 'arm1', 0, { lsSec: 0, ecoSec: 3 });
+    sc = updateMovementPhasingInScenario(sc, 'arm1', 0, { sgCode: '1a', lsSec: 0, ecoSec: 3 });
     sc = updateMovementPhasingInScenario(sc, 'arm1', 1, {
+      sgCode: '1b',
       stageIds: ['A', 'B'],
       lsSec: 0,
       ecoSec: 1,
@@ -262,8 +283,8 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
 
   it('renders permanent continuous green for isAllCycle and handles 4-stage separated double runs', () => {
     const cross = createTemplateProject('crossroad');
-    let sc = cross.scenarios[0];
-    sc = updateMovementPhasingInScenario(sc, 'arm1', 0, { stageIds: ['A', 'B'] });
+    let sc = hydrateTemplateFlows(cross.scenarios[0]);
+    sc = updateMovementPhasingInScenario(sc, 'arm1', 0, { sgCode: '1a', stageIds: ['A', 'B'] });
 
     const allRuns = groupConsecutiveStageRuns(['A', 'B'], sc.stages);
     expect(allRuns).toHaveLength(1);
@@ -881,10 +902,10 @@ describe('Stage Intergreen Breakdown & Authentic HK TD DS2 Diagram Geometry', ()
 
   it('splits cyclic wrap-around Filter Arrow (last stage -> Stage A) across right continuation + left 2s R/A cap', () => {
     const tProj = createTemplateProject('t-junction');
-    let base: ScenarioData = {
+    let base: ScenarioData = hydrateTemplateFlows({
       ...tProj.scenarios[0],
       stages: tProj.scenarios[0].stages.filter((s) => s.type === 'vehicle'),
-    };
+    });
     base = updateMovementPhasingInScenario(base, base.arms[0].id, 0, {
       stageIds: ['B', 'A'],
       signalType: 'filter-early',

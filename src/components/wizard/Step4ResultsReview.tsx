@@ -89,11 +89,16 @@ export function Step4ResultsReview({
               {
                 label: 'R.C.ult',
                 val:
-                  result.laneResults.length > 0 && result.cycleTimeSec > 0 && Number.isFinite(result.rcUltPct)
+                  result.laneResults.length > 0 &&
+                  result.cycleTimeSec > 0 &&
+                  (result.sumY > 0 || result.totalDemandPcu > 0) &&
+                  Number.isFinite(result.rcUltPct)
                     ? `${result.rcUltPct.toFixed(1)}%`
                     : '--',
                 accent:
-                  result.laneResults.length > 0 && result.cycleTimeSec > 0
+                  result.laneResults.length > 0 &&
+                  result.cycleTimeSec > 0 &&
+                  (result.sumY > 0 || result.totalDemandPcu > 0)
                     ? result.rcUltPct < 0
                       ? 'var(--sig-red)'
                       : 'var(--sig-green)'
@@ -103,11 +108,16 @@ export function Step4ResultsReview({
               {
                 label: 'R.C.(C)',
                 val:
-                  result.laneResults.length > 0 && result.cycleTimeSec > 0 && Number.isFinite(result.rcCyclePct)
+                  result.laneResults.length > 0 &&
+                  result.cycleTimeSec > 0 &&
+                  (result.sumY > 0 || result.totalDemandPcu > 0) &&
+                  Number.isFinite(result.rcCyclePct)
                     ? `${result.rcCyclePct.toFixed(1)}%`
                     : '--',
                 accent:
-                  result.laneResults.length > 0 && result.cycleTimeSec > 0
+                  result.laneResults.length > 0 &&
+                  result.cycleTimeSec > 0 &&
+                  (result.sumY > 0 || result.totalDemandPcu > 0)
                     ? result.rcCyclePct < 0
                       ? 'var(--sig-red)'
                       : 'var(--sig-green)'

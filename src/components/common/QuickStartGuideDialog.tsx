@@ -1,4 +1,4 @@
-import { CheckCircle2, Compass, HelpCircle, Scale, Sliders, X, Zap } from 'lucide-react';
+import { CheckCircle2, Compass, HelpCircle, Scale, Sliders, Wand2, X, Zap } from 'lucide-react';
 import { useEffect, useId } from 'react';
 import type { Language } from '../../types/rc';
 
@@ -26,9 +26,15 @@ export interface QuickStartGuideDialogProps {
   open: boolean;
   lang: Language;
   onClose: () => void;
+  onOpenQuickBuild: () => void;
 }
 
-export function QuickStartGuideDialog({ open, lang, onClose }: QuickStartGuideDialogProps) {
+export function QuickStartGuideDialog({
+  open,
+  lang,
+  onClose,
+  onOpenQuickBuild,
+}: QuickStartGuideDialogProps) {
   const titleId = useId();
 
   useEffect(() => {
@@ -174,13 +180,13 @@ export function QuickStartGuideDialog({ open, lang, onClose }: QuickStartGuideDi
               {lang === 'zh' ? (
                 <>
                   <strong>開新路口：</strong>
-                  點擊頂部「<strong>+ 新增範本路口...</strong>」可選 T 字路口、十字路口或空白路口開始，不會改壞原本的 <strong>J3380</strong> 示範資料。
+                  點擊「<strong>快速起路口</strong>」透過 3 步視覺香港路面箭咀精靈建立乾淨新路口（預設 3m / r=10m / 0 車流），或於右側下拉選單載入 <strong>J3380 / J1361 / J3101</strong> 示範參考。
                 </>
               ) : (
                 <>
-                  <strong>Starting a new junction:</strong> Use{' '}
-                  <strong>&quot;+ New from Template...&quot;</strong> in the top bar for a 3-arm T-junction,
-                  4-arm crossroad, or blank layout without overwriting the J3380 sample.
+                  <strong>Starting a new junction:</strong> Click{' '}
+                  <strong>&quot;Quick Build&quot;</strong> for the 3-step visual builder (HK road arrows, 3m / r=10m / zero dummy flows), or load{' '}
+                  <strong>J3380 / J1361 / J3101</strong> worked samples from the dropdown.
                 </>
               )}
             </div>
@@ -318,16 +324,22 @@ export function QuickStartGuideDialog({ open, lang, onClose }: QuickStartGuideDi
           </div>
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="modal-footer" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <CheckCircle2 size={13} style={{ color: 'var(--sig-green)' }} />
             {lang === 'zh'
               ? '日後可隨時於右上角「使用指南」重開此頁'
               : 'Reopen anytime from "Guide" in the top bar'}
           </span>
-          <button type="button" className="btn btn-primary" onClick={onClose}>
-            {lang === 'zh' ? '開始使用' : 'Start Using'}
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
+              {lang === 'zh' ? '略過 / 關閉' : 'Dismiss'}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={onOpenQuickBuild}>
+              <Wand2 size={14} />
+              {lang === 'zh' ? '快速起路口' : 'Quick Build'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

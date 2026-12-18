@@ -13,6 +13,7 @@ import {
   Table2,
   Trash2,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import type { ChangeEvent } from 'react';
 import { DICT } from '../../i18n/translations';
@@ -30,6 +31,7 @@ interface HeaderBarProps {
   onSelectProject: (id: string) => void;
   onDeleteProject: (id: string) => void;
   onCreateTemplateProject: (tpl: JunctionTemplate) => void;
+  onOpenQuickBuilder: () => void;
   onResetCswrSample: () => void;
   onSelectScenario: (id: string) => void;
   onAddScenario: () => void;
@@ -53,6 +55,7 @@ export function HeaderBar({
   onSelectProject,
   onDeleteProject,
   onCreateTemplateProject,
+  onOpenQuickBuilder,
   onResetCswrSample,
   onSelectScenario,
   onAddScenario,
@@ -124,6 +127,20 @@ export function HeaderBar({
               </button>
             )}
 
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={onOpenQuickBuilder}
+              title={
+                lang === 'zh'
+                  ? '3 步視覺化快速建立新路口'
+                  : 'Build a new junction in 3 visual steps'
+              }
+            >
+              <Wand2 size={13} />
+              {lang === 'zh' ? '快速起路口' : 'Quick Build'}
+            </button>
+
             <select
               className="select input-sm"
               style={{ width: 'auto' }}
@@ -137,26 +154,30 @@ export function HeaderBar({
               }}
             >
               <option value="">+ {t.newFromTemplate}...</option>
-              <option value="t-junction">
-                {lang === 'zh' ? 'T 字路口範本 (3-Arm T-Junction)' : '3-Arm T-Junction'}
-              </option>
-              <option value="crossroad">
-                {lang === 'zh' ? '十字路口範本 (4-Arm Crossroad)' : '4-Arm Crossroad'}
-              </option>
-              <option value="custom">
-                {lang === 'zh' ? '空白自訂路口 (Custom)' : 'Blank Custom Junction'}
-              </option>
-              <option value="sample">{t.loadSampleCswr}</option>
-              <option value="j3101">
-                {lang === 'zh'
-                  ? '複雜示範：J3101 南昌街 / 歌和老街 (4期 16燈組)'
-                  : 'Complex Sample: J3101 Nam Cheong St / Cornwall St (4-Stage, 16 SGs)'}
-              </option>
-              <option value="j1361">
-                {lang === 'zh'
-                  ? '孭仔燈示範：J1361 柯士甸道 / 覺士道 (4期 9燈組)'
-                  : "Filter Arrow Sample: J1361 Austin Rd / Cox's Rd (4-Stage, 9 SGs)"}
-              </option>
+              <optgroup label={lang === 'zh' ? '空白／預設骨架 (3m / r=10 / 0車流)' : 'Starter Templates (3m / r=10 / 0-Flow)'}>
+                <option value="t-junction">
+                  {lang === 'zh' ? 'T 字路口骨架 (3 臂 · 0 車流)' : '3-Arm T-Junction (Blank)'}
+                </option>
+                <option value="crossroad">
+                  {lang === 'zh' ? '十字路口骨架 (4 臂 · 0 車流)' : '4-Arm Crossroad (Blank)'}
+                </option>
+                <option value="custom">
+                  {lang === 'zh' ? '空白自訂路口 (2 臂 · 0 車流)' : 'Blank Custom Junction'}
+                </option>
+              </optgroup>
+              <optgroup label={lang === 'zh' ? '示範參考路口 (含真實車流)' : 'Worked Sample Junctions'}>
+                <option value="sample">{t.loadSampleCswr}</option>
+                <option value="j1361">
+                  {lang === 'zh'
+                    ? '孭仔燈示範：J1361 柯士甸道 / 覺士道 (4期 9燈組)'
+                    : "Filter Arrow Sample: J1361 Austin Rd / Cox's Rd (4-Stage, 9 SGs)"}
+                </option>
+                <option value="j3101">
+                  {lang === 'zh'
+                    ? '複雜示範：J3101 南昌街 / 歌和老街 (4期 16燈組)'
+                    : 'Complex Sample: J3101 Nam Cheong St / Cornwall St (4-Stage, 16 SGs)'}
+                </option>
+              </optgroup>
             </select>
 
             <button

@@ -6,6 +6,7 @@ import {
   autoBalanceArmLanes,
   getScenarioFlowSyncSummary,
 } from '../../engine/laneBalancer';
+import { getHkRoadArrowCode } from '../../engine/quickJunctionBuilder';
 import { isStraightOnlyLane } from '../../engine/rcCalculator';
 import {
   getLaneStageConflict,
@@ -21,6 +22,7 @@ import type {
   ScenarioResult,
   TurningType,
 } from '../../types/rc';
+import { HkRoadArrowIcon } from '../common/HkRoadArrowIcon';
 import { NumericInput } from '../common/NumericInput';
 import { Tooltip } from '../common/Tooltip';
 
@@ -573,6 +575,16 @@ export function Step3LaneGroups({
                             }
                           >
                             {lang === 'zh' ? `燈期 ${stageLabel}` : `Stage ${stageLabel}`}
+                          </span>
+                          <span
+                            className="hk-lane-arrow-badge"
+                            title={`HK Road Marking ${getHkRoadArrowCode(lg.allowedTurns)} (${lg.allowedTurns.join('+') || 'S'})`}
+                          >
+                            <HkRoadArrowIcon
+                              turns={lg.allowedTurns}
+                              height={20}
+                              title={`HK Road Marking ${getHkRoadArrowCode(lg.allowedTurns)}`}
+                            />
                           </span>
                           {arm.movements.length === 0 ? (
                             <div

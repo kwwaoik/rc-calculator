@@ -369,7 +369,7 @@ export function getScenarioFlowSyncSummary(
     canFixWithAutoBalance,
     hasFlowMismatch: mismatchArms.length > 0,
     hasYImbalance: imbalancedArms.length > 0,
-    cycleMismatch: scenario.cycleTimeSec > 0 && !result.cycleBalanced,
+    cycleMismatch: scenario.cycleTimeSec > 0 && result.totalDemandPcu > 0 && !result.cycleBalanced,
     hasAnyFlowIssue: mismatchArms.length > 0 || imbalancedArms.length > 0,
   };
 }
