@@ -154,7 +154,7 @@ export function HeaderBar({
               }}
             >
               <option value="">+ {t.newFromTemplate}...</option>
-              <optgroup label={lang === 'zh' ? '空白／預設骨架 (3m / r=10 / 0車流)' : 'Starter Templates (3m / r=10 / 0-Flow)'}>
+              <optgroup label={lang === 'zh' ? '空白／預設骨架' : 'Starter Templates'}>
                 <option value="t-junction">
                   {lang === 'zh' ? 'T 字路口骨架 (3 臂 · 0 車流)' : '3-Arm T-Junction (Blank)'}
                 </option>

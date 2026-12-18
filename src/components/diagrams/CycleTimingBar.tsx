@@ -27,6 +27,7 @@ export interface CycleTimingBarProps {
   lang: Language;
   title?: string;
   compact?: boolean;
+  printSizeMm?: { widthMm: number; heightMm: number };
 }
 
 interface Ds2CycleSvgProps {
@@ -37,6 +38,7 @@ interface Ds2CycleSvgProps {
   onHoverRow: (row: Ds2SignalRow | null) => void;
   showCriticalPath?: boolean;
   maxSvgHeight?: string;
+  printSizeMm?: { widthMm: number; heightMm: number };
 }
 
 function delayInsideFontProps(
@@ -57,6 +59,7 @@ function Ds2CycleSvg({
   onHoverRow,
   showCriticalPath = true,
   maxSvgHeight,
+  printSizeMm,
 }: Ds2CycleSvgProps) {
   const rawUid = useId();
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -91,13 +94,24 @@ function Ds2CycleSvg({
     <svg
       ref={svgRef}
       viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-      width="100%"
-      style={{
-        display: 'block',
-        height: 'auto',
-        maxHeight: maxSvgHeight,
-        fontFamily: 'Inter, "Noto Sans TC", system-ui, -apple-system, sans-serif',
-      }}
+      width={printSizeMm ? `${printSizeMm.widthMm.toFixed(1)}mm` : '100%'}
+      height={printSizeMm ? `${printSizeMm.heightMm.toFixed(1)}mm` : undefined}
+      style={
+        printSizeMm
+          ? {
+              display: 'block',
+              width: `${printSizeMm.widthMm.toFixed(1)}mm`,
+              height: `${printSizeMm.heightMm.toFixed(1)}mm`,
+              margin: '0 auto',
+              fontFamily: 'Inter, "Noto Sans TC", system-ui, -apple-system, sans-serif',
+            }
+          : {
+              display: 'block',
+              height: 'auto',
+              maxHeight: maxSvgHeight,
+              fontFamily: 'Inter, "Noto Sans TC", system-ui, -apple-system, sans-serif',
+            }
+      }
       role="img"
       aria-label="TPDM DS2 Cycle Time Diagram"
     >
@@ -1357,6 +1371,7 @@ export function CycleTimingBar({
   lang,
   title,
   compact = false,
+  printSizeMm,
 }: CycleTimingBarProps) {
   const [hoveredRow, setHoveredRow] = useState<Ds2SignalRow | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
@@ -1642,6 +1657,7 @@ export function CycleTimingBar({
           hoveredRowId={hoveredRow?.id ?? null}
           onHoverRow={compact ? () => {} : setHoveredRow}
           showCriticalPath={showCriticalPath}
+          printSizeMm={printSizeMm}
         />
         {!compact && renderHoverTooltip()}
       </div>

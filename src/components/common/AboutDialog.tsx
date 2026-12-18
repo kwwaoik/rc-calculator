@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react';
 import { DICT } from '../../i18n/translations';
 import type { Language } from '../../types/rc';
 
-export const APP_VERSION = '0.3';
+export const APP_VERSION = '0.3.1';
 export const APP_RELEASE_DATE = '2026-12-18';
 export const APP_AUTHOR = 'Gemini';
 export const APP_CONTACT_EMAIL = 'tekthp2@gmail.com';

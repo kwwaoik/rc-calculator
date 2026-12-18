@@ -5,12 +5,14 @@ import {
   resolvePedCrossingPhasing,
 } from '../../engine/stageTiming';
 import type { CompassDir, Language, ScenarioData, ScenarioResult, TurningType } from '../../types/rc';
+import { getMocViewBoxDimensions } from '../print/printLayoutPlanner';
 import { buildJunctionGeometry, type Vec2 } from './junctionGeometry';
 
 interface StagePhasingSvgProps {
   scenario: ScenarioData;
   result: ScenarioResult;
   lang: Language;
+  printSizeMm?: { widthMm: number; heightMm: number };
 }
 
 const DIR_ANGLES_DEG: Record<CompassDir, number> = {
@@ -35,7 +37,7 @@ function exitAngleForTurn(entryDeg: number, turn: TurningType): number {
   return (entryDeg + 270) % 360;
 }
 
-export function StagePhasingSvg({ scenario, result: _result, lang }: StagePhasingSvgProps) {
+export function StagePhasingSvg({ scenario, result: _result, lang, printSizeMm }: StagePhasingSvgProps) {
   const arrowMarkerId = `moc-arrow-${useId().replace(/:/g, '')}`;
   const stages = scenario.stages;
   if (stages.length === 0) {
@@ -65,8 +67,7 @@ export function StagePhasingSvg({ scenario, result: _result, lang }: StagePhasin
   const HEADER_H = 18;
   const CELL_H = useDetailedPed ? 150 : 138;
   const TABLE_W = stages.length <= 4 ? 714 : stages.length * 178;
-  const TOTAL_W = TABLE_W + MARGIN_X * 2;
-  const TOTAL_H = MARGIN_Y * 2 + HEADER_H + CELL_H;
+  const { width: TOTAL_W, height: TOTAL_H } = getMocViewBoxDimensions(scenario);
   const cellW = TABLE_W / stages.length;
   const cellTop = MARGIN_Y + HEADER_H;
 
@@ -175,11 +176,24 @@ export function StagePhasingSvg({ scenario, result: _result, lang }: StagePhasin
   const EXIT_R = 40;
 
   return (
-    <div className="svg-box" style={{ overflowX: 'auto', background: '#ffffff' }}>
+    <div
+      className="svg-box"
+      style={printSizeMm ? { background: '#ffffff' } : { overflowX: 'auto', background: '#ffffff' }}
+    >
       <svg
         viewBox={`0 0 ${TOTAL_W} ${TOTAL_H}`}
-        width="100%"
-        style={{ minWidth: Math.min(TOTAL_W, 340), display: 'block' }}
+        width={printSizeMm ? `${printSizeMm.widthMm.toFixed(1)}mm` : '100%'}
+        height={printSizeMm ? `${printSizeMm.heightMm.toFixed(1)}mm` : undefined}
+        style={
+          printSizeMm
+            ? {
+                display: 'block',
+                width: `${printSizeMm.widthMm.toFixed(1)}mm`,
+                height: `${printSizeMm.heightMm.toFixed(1)}mm`,
+                margin: '0 auto',
+              }
+            : { minWidth: Math.min(TOTAL_W, 340), display: 'block' }
+        }
         role="img"
         aria-label="Method of Control (MOC) Diagram"
       >

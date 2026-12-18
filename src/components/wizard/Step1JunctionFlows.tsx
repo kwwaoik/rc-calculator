@@ -214,8 +214,8 @@ export function Step1JunctionFlows({
             </h2>
             <p className="card-subtitle">
               {lang === 'zh'
-                ? '此資料會自動帶入匯出的 Excel 計算表及 A4 列印報告表頭'
-                : 'Appears in exported Excel calculation sheet and A4 engineering report'}
+                ? '此資料會自動帶入匯出的 Excel 計算表及 PDF (A4 / A3) 列印報告表頭'
+                : 'Appears in exported Excel calculation sheet and PDF (A4 / A3) engineering report'}
             </p>
           </div>
           <label

@@ -34,6 +34,7 @@ export interface JunctionDiagramSvgProps {
   onUpdateLayout?: (layout: ScenarioDiagramLayout, syncAllScenarios: boolean) => void;
   scenarioCount?: number;
   compact?: boolean;
+  printSizeMm?: { widthMm: number; heightMm: number };
 }
 
 interface MovementVisualState {
@@ -131,6 +132,7 @@ interface DiagramCanvasProps {
   onSelectArm?: (armId: string) => void;
   maxSvgHeight?: string;
   compact?: boolean;
+  printSizeMm?: { widthMm: number; heightMm: number };
 }
 
 function DiagramCanvas({
@@ -147,6 +149,7 @@ function DiagramCanvas({
   onSelectArm,
   maxSvgHeight,
   compact = false,
+  printSizeMm,
 }: DiagramCanvasProps) {
   const gridPatternId = `eng-grid-${useId().replace(/:/g, '')}`;
   const movementVisuals = useMemo(() => {
@@ -164,13 +167,24 @@ function DiagramCanvas({
     <svg
       ref={svgRef}
       viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
-      width="100%"
-      style={{
-        display: 'block',
-        height: 'auto',
-        maxHeight: maxSvgHeight,
-        fontFamily: 'Inter, "Noto Sans TC", system-ui, -apple-system, sans-serif',
-      }}
+      width={printSizeMm ? `${printSizeMm.widthMm.toFixed(1)}mm` : '100%'}
+      height={printSizeMm ? `${printSizeMm.heightMm.toFixed(1)}mm` : undefined}
+      style={
+        printSizeMm
+          ? {
+              display: 'block',
+              width: `${printSizeMm.widthMm.toFixed(1)}mm`,
+              height: `${printSizeMm.heightMm.toFixed(1)}mm`,
+              margin: '0 auto',
+              fontFamily: 'Inter, "Noto Sans TC", system-ui, -apple-system, sans-serif',
+            }
+          : {
+              display: 'block',
+              height: 'auto',
+              maxHeight: maxSvgHeight,
+              fontFamily: 'Inter, "Noto Sans TC", system-ui, -apple-system, sans-serif',
+            }
+      }
       role="img"
       aria-label={lang === 'zh' ? '路口車流流向示意圖' : 'Junction Turning Flow Diagram'}
     >
@@ -572,6 +586,7 @@ export function JunctionDiagramSvg({
   onUpdateLayout,
   scenarioCount = 1,
   compact = false,
+  printSizeMm,
 }: JunctionDiagramSvgProps) {
   const [stageFilter, setStageFilter] = useState<string | null>(null);
   const [hoveredMv, setHoveredMv] = useState<MovementGeometry | null>(null);
@@ -776,29 +791,48 @@ export function JunctionDiagramSvg({
   };
 
   const renderLegend = () => (
-    <div className="diagram-legend">
+    <div
+      className="diagram-legend"
+      style={
+        printSizeMm
+          ? { maxWidth: `${printSizeMm.widthMm.toFixed(1)}mm`, margin: '3px auto 0' }
+          : undefined
+      }
+    >
       <div className="diagram-legend-items">
         <span className="diagram-legend-item">
-          <span className="diagram-legend-dot" style={{ background: '#15803d' }} />
+          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true" style={{ flexShrink: 0 }}>
+            <circle cx="4" cy="4" r="3.5" fill="#15803d" />
+          </svg>
           <span>X ≤ 0.90</span>
         </span>
         <span className="diagram-legend-item">
-          <span className="diagram-legend-dot" style={{ background: '#c26d0b' }} />
+          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true" style={{ flexShrink: 0 }}>
+            <circle cx="4" cy="4" r="3.5" fill="#c26d0b" />
+          </svg>
           <span>0.90–0.99</span>
         </span>
         <span className="diagram-legend-item">
-          <span className="diagram-legend-dot" style={{ background: '#c52828' }} />
+          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true" style={{ flexShrink: 0 }}>
+            <circle cx="4" cy="4" r="3.5" fill="#c52828" />
+          </svg>
           <span>X ≥ 1.0</span>
         </span>
         <span className="diagram-legend-item">
-          <span className="diagram-legend-dot" style={{ background: '#64748b' }} />
+          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true" style={{ flexShrink: 0 }}>
+            <circle cx="4" cy="4" r="3.5" fill="#64748b" />
+          </svg>
           <span>{lang === 'zh' ? '未指派 / 非本燈期' : 'Unassigned'}</span>
         </span>
       </div>
       <span className="diagram-legend-note">
-        {lang === 'zh'
-          ? '箭咀粗細 ∝ 車流量 · 懸停檢視 S / y / X'
-          : 'Width ∝ Flow · Hover for S / y / X'}
+        {compact
+          ? lang === 'zh'
+            ? '箭咀粗細 ∝ 車流量'
+            : 'Width ∝ Flow'
+          : lang === 'zh'
+            ? '箭咀粗細 ∝ 車流量 · 懸停檢視 S / y / X'
+            : 'Width ∝ Flow · Hover for S / y / X'}
       </span>
     </div>
   );
@@ -821,6 +855,7 @@ export function JunctionDiagramSvg({
           onHoverChange={compact ? () => {} : setHoveredMv}
           onSelectArm={compact ? undefined : onSelectArm}
           compact={compact}
+          printSizeMm={printSizeMm}
         />
         {!compact && renderHoverTooltip()}
       </div>

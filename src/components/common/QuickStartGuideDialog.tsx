@@ -81,7 +81,7 @@ export function QuickStartGuideDialog({
             title: '4. 結果與匯出',
             excelHint: '對應 Excel：R.C.(C) / DS-2 時序圖 / 輸出 Excel 計算表',
             detail:
-              '檢視關鍵路徑、DS-2 Cycle Time Diagram、MOC 放行圖及飽和度 X / 延誤排隊明細；最後一鍵匯出含活公式的 Excel (.xlsx) 或列印 A4 PDF。',
+              '檢視關鍵路徑、DS-2 Cycle Time Diagram、MOC 放行圖及飽和度 X / 延誤排隊明細；最後一鍵匯出含活公式的 Excel (.xlsx) 或列印 PDF (A4 / A3)。',
           },
         ]
       : [
@@ -112,7 +112,7 @@ export function QuickStartGuideDialog({
             title: '4. Results & Export',
             excelHint: 'Excel equiv.: R.C.(C) / DS-2 Diagram / Formula Excel Export',
             detail:
-              'Review Critical Path, DS-2 Cycle Time & MOC diagrams, saturation X, delay and queues, then export live-formula Excel (.xlsx) or A4 PDF.',
+              'Review Critical Path, DS-2 Cycle Time & MOC diagrams, saturation X, delay and queues, then export live-formula Excel (.xlsx) or PDF (A4 / A3).',
           },
         ];
 
@@ -180,12 +180,12 @@ export function QuickStartGuideDialog({
               {lang === 'zh' ? (
                 <>
                   <strong>開新路口：</strong>
-                  點擊「<strong>快速起路口</strong>」透過 3 步視覺香港路面箭咀精靈建立乾淨新路口（預設 3m / r=10m / 0 車流），或於右側下拉選單載入 <strong>J3380 / J1361 / J3101</strong> 示範參考。
+                  點擊「<strong>快速起路口</strong>」透過 3 步視覺精靈建立新路口，或於右側下拉選單載入 <strong>J3380 / J1361 / J3101</strong> 示範參考。
                 </>
               ) : (
                 <>
                   <strong>Starting a new junction:</strong> Click{' '}
-                  <strong>&quot;Quick Build&quot;</strong> for the 3-step visual builder (HK road arrows, 3m / r=10m / zero dummy flows), or load{' '}
+                  <strong>&quot;Quick Build&quot;</strong> for the 3-step visual builder, or load{' '}
                   <strong>J3380 / J1361 / J3101</strong> worked samples from the dropdown.
                 </>
               )}

@@ -20,6 +20,13 @@ import { CycleTimingBar } from './components/diagrams/CycleTimingBar';
 import { JunctionDiagramSvg } from './components/diagrams/JunctionDiagramSvg';
 import { StagePhasingSvg } from './components/diagrams/StagePhasingSvg';
 import { HeaderBar, type AppViewMode } from './components/layout/HeaderBar';
+import {
+  applyDynamicPrintPageRule,
+  loadPrintSettings,
+  savePrintSettings,
+  type PrintSettings,
+} from './components/print/printLayoutPlanner';
+import { PrintOptionsDialog } from './components/print/PrintOptionsDialog';
 import { PrintReport } from './components/print/PrintReport';
 import { QuickJunctionBuilderModal } from './components/wizard/QuickJunctionBuilderModal';
 import { Step1JunctionFlows } from './components/wizard/Step1JunctionFlows';
@@ -92,7 +99,14 @@ export function App() {
   const [guideOpen, setGuideOpen] = useState<boolean>(() => !hasSeenQuickStartGuide());
   const [quickBuilderOpen, setQuickBuilderOpen] = useState(false);
   const [quickCreatedProjectId, setQuickCreatedProjectId] = useState<string | null>(null);
+  const [printSettings, setPrintSettings] = useState<PrintSettings>(() => loadPrintSettings());
+  const [printOptionsOpen, setPrintOptionsOpen] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
+
+  useEffect(() => {
+    savePrintSettings(printSettings);
+    applyDynamicPrintPageRule(printSettings.paperSize);
+  }, [printSettings]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
@@ -365,8 +379,16 @@ export function App() {
     if (target === 'Excel') {
       await runExportExcel(proj);
     } else {
-      requestAnimationFrame(() => window.print());
+      setPrintOptionsOpen(true);
     }
+  };
+
+  const handleConfirmPrint = () => {
+    applyDynamicPrintPageRule(printSettings.paperSize);
+    setPrintOptionsOpen(false);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => window.print());
+    });
   };
 
   const handleExportExcel = async () => {
@@ -492,7 +514,7 @@ export function App() {
           if (target === 'Excel') {
             void runExportExcel(snapshot);
           } else {
-            requestAnimationFrame(() => window.print());
+            setPrintOptionsOpen(true);
           }
         },
       };
@@ -974,7 +996,23 @@ export function App() {
         )}
       </main>
 
-      <PrintReport project={activeProject} scenario={activeScenario} result={result} />
+      <PrintReport
+        project={activeProject}
+        scenario={activeScenario}
+        result={result}
+        printSettings={printSettings}
+      />
+
+      <PrintOptionsDialog
+        open={printOptionsOpen}
+        lang={lang}
+        scenario={activeScenario}
+        result={result}
+        settings={printSettings}
+        onChangeSettings={setPrintSettings}
+        onConfirmPrint={handleConfirmPrint}
+        onClose={() => setPrintOptionsOpen(false)}
+      />
 
       {dialogProps && (
         <ConfirmDialog
